@@ -306,7 +306,7 @@ namespace PanelBridge
         public int Bits { get { return bits; } set { if (bits != value) { bits = value; Invalidate(); } } }
         public string Layer { get { return layer; } set { if (layer != value) { layer = value; Invalidate(); } } }
         static readonly string[] sw = { "BAT", "ALT", "AVIONICS", "FUEL PUMP", "DE-ICE", "PITOT HEAT", "COWL", "PANEL", "BEACON", "NAV", "STROBE", "TAXI", "LANDING" };
-        static readonly string[] knob = { "OFF", "L", "R", "BOTH", "START" };
+        static readonly string[] knob = { "OFF", "R", "L", "BOTH", "START" }; // poradi na panelu
         static readonly Color Case = Color.FromArgb(16, 17, 19), Cell = Color.FromArgb(27, 29, 32), Line = Color.FromArgb(62, 66, 72), On = Color.FromArgb(120, 215, 255);
         readonly Font tiny = new Font("Segoe UI", 7.5f), name = new Font("Segoe UI", 7.5f, FontStyle.Bold), head = new Font("Segoe UI", 8.25f, FontStyle.Bold);
         readonly List<KeyValuePair<Rectangle, string>> spots = new List<KeyValuePair<Rectangle, string>>(); readonly ToolTip tip = new ToolTip(); string over = "";
@@ -325,7 +325,7 @@ namespace PanelBridge
         }
         // true nahoru, false dolu, null neznamo
         bool? Up(int bit) { return state < 0 ? (bool?)null : (state >> bit & 1) == 1; }
-        public static string KnobAt(int state) { string[] n = { "OFF", "L", "R", "BOTH", "START" }; if (state >= 0) for (int i = 0; i < 5; i++) if ((state >> 13 + i & 1) == 1) return n[i]; return ""; }
+        public static string KnobAt(int state) { string[] n = { "OFF", "R", "L", "BOTH", "START" }; if (state >= 0) for (int i = 0; i < 5; i++) if ((state >> 13 + i & 1) == 1) return n[i]; return ""; }
 
         const TextFormatFlags Mid = TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis, Left1 = TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis;
         static void Box(Graphics g, Rectangle r, int d, Color fill, Color edge)
