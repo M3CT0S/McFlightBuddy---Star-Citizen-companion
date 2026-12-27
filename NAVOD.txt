@@ -1,0 +1,194 @@
+﻿McFlightBuddy - Logitech/Saitek Pro Flight Switch Panel pro Star Citizen
+======================================================================
+
+PRVNÍ SPUŠTĚNÍ
+1. Zavři starší verzi, SPAD.neXt i případný Logitech plugin.
+2. McFlightBuddy.exe dej do vlastní složky. Nic dalšího není potřeba.
+3. Ve hře (Alpha 5.0 a novější): Options -> Comms, FOIP, VR & Head Tracking
+     Game Telemetry          = Yes
+     Game Telemetry Actions  = Yes
+     Local Services Access   = Local Only
+   Pak klikni na Game Telemetry Passphrase, tím se heslo zkopíruje.
+4. Spusť McFlightBuddy.exe, klikni na "Vložit heslo ze hry" a vlož ho (Ctrl+V).
+   Heslo nikomu neposílej. Program si ho ukládá zašifrované.
+5. Nahoře má být "Panel připojen" a po nasednutí do lodi
+   "Hra připojena, čtu stav lodi".
+
+Když se po připojení panelu nepodbarví žádný řádek, přepni jednu páčku.
+První přepnutí pak jen načte polohy a do hry se nepošle.
+
+PODVOZEK
+  zelená            vysunutý
+  zhasnuto          zasunutý (nebo nesedíš v lodi)
+  oranžová svítí    pohybuje se
+  oranžová bliká    nesouhlasí s pákou, bliká v rytmu trojího pípnutí
+  červená bliká     letí na tebe raketa (má přednost před podvozkem)
+  N rychle zabliká   někdo tě zaměřil raketou, červeně ve stejném rytmu jako zvuk
+  všechny střídavě oranžově a červeně   štíty jsou dole, dokud se nezačnou nabíjet
+  L bliká           poškozený trup: oranžově pod 50 %, červeně pod 25 %, do opravy
+  N 3x oranžově     běžné varování: radar, palivo, štíty, trup, nízká výška,
+                    zapomenutý podvozek, CrimeStat, jídlo, pití, kyslík, teplota
+  Stejné barvy vidíš i v okně programu vpravo nahoře (L, N, R).
+Při varování dej páku zpátky do polohy, ve které podvozek opravdu je.
+Do hry se nic nepošle, varování skončí a můžeš to zkusit znovu.
+
+OTOČNÝ KNOFLÍK = REŽIM LODI
+Povel se pošle až půl sekundy po zastavení, polohy cestou se přeskočí.
+  OFF    řídí se páčkou NAV: dole = SCM a zbraně (vypne kvantový režim),
+         nahoře = zůstane NAV a zapne se let. Během skoku NAV nevypne.
+  R      skenování
+  L      kvantový skok (v SCM zapne NAV)
+  BOTH   těžba
+  START  salvage
+Hluboké pípnutí = hra povel odmítla (třeba loď těžit neumí).
+
+PÁČKY, KTERÉ DĚLAJÍ POŘÁD TOTÉŽ
+  BAT       napájení lodi (POZOR: dolů vypne celou loď i za letu)
+  ALT       motory
+  AVIONICS  štíty
+  FUEL PUMP zbraně
+  COWL      VTOL (dolů = zapnuto)
+  PANEL     noční vidění
+  BEACON    nahoru decoupled, dolů coupled
+  NAV       nahoru NAV, dolů SCM
+  LANDING   světla
+  Páka      podvozek
+
+ČTYŘI PÁČKY, KTERÉ SE MĚNÍ PODLE KNOFLÍKU (nahoru / dolů)
+           DE-ICE              PITOT HEAT          STROBE              TAXI
+  OFF      gravitace zap/vyp   křídla ven/dovnitř   omezovač zap/vyp    ATC / -
+  R        zúžit / rozšířit    skenovat / -        ping / ping         ATC / -
+  L        skok spustit / -    křídla ven/dovnitř   omezovač zap/vyp    ATC / -
+  BOTH     modul 1 / -         modul 2 / -         modul 3 / -         laser lámání/sběr
+  START    paprsky dál/blíž    otočit osu          další nástavec      rozpad / lámání
+
+ÚPRAVY ZA BĚHU
+Funkce změníš v tabulce, nahoře vybereš polohu knoflíku. Platí hned.
+Totéž je v souboru rozlozeni.ini vedle programu. Když se soubor změní,
+program ho do vteřiny sám načte. Hru ani program není třeba restartovat.
+
+KŘÍDLA (PITOT HEAT, knoflík na OFF nebo L)
+Nahoru = roztažená, dolů = složená. Program si nejdřív přečte, jak jsou
+teď, a povel pošle, jen když to nesouhlasí s páčkou.
+Některé lodě (třeba Aurora Mk2) polohu křídel nehlásí. Tam si ji program
+pamatuje. Když to jde obráceně: Pozastavit, přepnout páčku, Pokračovat.
+
+ZVUKY
+  houkání stále dokola            letí na tebe raketa, přestane, až zmizí
+  dvojí rychlé zacvrlikání        právě tě někdo zaměřil raketou (jednou)
+  tři krátká pípnutí              podvozek nesouhlasí s pákou
+  jedno hluboké                   hra povel odmítla
+  jemné cvrlikání a hlas          Too low, terrain: letíš nízko
+  ostré houkání a hlas            Pull up: hned nahoru, podruhé důrazněji a hlasitěji
+  stoupající houkačka a hlas      Shields down: štíty jsou na nule
+  hluboké údery a hlas            Hull damage, Hull critical: hned a ještě jednou za 10 s
+  klesající dvojtón               radar nemá proud (při skoku se nehlásí)
+Hlas (Hlasová upozornění) dodá: Enemy lock, Missile, Check gear, Radar offline.
+Věty změníš v nastaveni.ini u řádků say., prázdná = jen pípnutí. Soubor
+upravuj při zavřeném programu.
+Vyzkoušíš je tlačítkem Přehrát, dole v nabídce jsou i všechny věty hlasu. Hlasitost je společná.
+Samotné kontrolky bez zvuku vyzkoušíš v seznamu "Zkouška kontrolek…" vpravo
+nad tabulkou. Do hry se při tom nic neposílá.
+Spoléhej i na varování ve hře, program jen opakuje to, co hra pošle.
+
+HLAVNÍ OKNO
+Části okna sbalíš a rozbalíš kliknutím na jejich nadpis, program si to pamatuje.
+Část Switch Panel se ukáže, jen když je panel připojený, nebo přes
+"Zobrazit i bez panelu".
+
+VYBRAT HLÁŠENÍ
+Zaškrtávátky zapneš a vypneš každé hlášení zvlášť. Vypnuté nehlásí, nepíská
+ani nebliká. Platí hned a okno může zůstat otevřené při hraní.
+
+KLÁVESY VE HŘE
+Ukáže, co máš ve hře na klávesách a joysticku, a umí to změnit. Osy ne.
+  1. Dvojklik na klávesu nebo joystick, zmáčkni nové tlačítko.
+  2. Uložit profil pro hru.
+  3. Ve hře: Options, Keybindings, Control Profiles, McFlightBuddy.
+     Nebo v konzoli: pp_RebindKeys layout_McFlightBuddy_exported
+Zpátky tě vrátí profil McFlightBuddy_zaloha (stav před posledním uložením).
+Do běžícího nastavení hry program nezapisuje, hra by to stejně přepsala.
+
+DRUHÁ OBRAZOVKA
+Obrazovka se přizpůsobí displeji, nic se neposouvá dolů. Mezi kartami přejíždíš
+prstem do stran nebo tečkami dole.
+Upravit UI: nahoře vyber rozvržení karty (čtverce a obdélníky) a dlaždice přetáhni
+do kteréhokoli pole. Obsazené pole si místo prohodí. U kraje displeje přejdeš na
+vedlejší kartu. V prázdném poli klepni na
++ Přidat prvek a vyber si. + Karta přidá prázdnou, křížek dlaždici schová. Na výšku a na šířku
+si každé zařízení pamatuje vlastní rozložení.
+Energie: + a - posune jeden pip, Max a Min celý systém, Vyrovnat vrátí základ.
+Hra na to nemá povel, posílá se klávesa (F5 až F8 nebo ta, kterou máš ve hře),
+takže hra musí být na PC vpředu. Počet pipů hra neposílá, proto ho neuvidíš.
+Pouze pipy: celá obrazovka ve stylu MFD. Klepni na + a -, nebo přejeď prstem ve
+sloupci nahoru a dolů. Dole šipkami
+nebo přejetím po názvu listuješ mezi obrazovkami, Zpět tě vrátí.
+Energii pro chlazení, radar, podporu života a kvantový pohon hra zvenku měnit nedovolí.
+Obrazovka MFD ve hře přepíná skutečné MFD v lodi. Potřebuje klávesy, ty doplní
+Palubní systémy, Klávesy pro MFD. Profil pak jednou načti ve hře.
+
+HLAS A POVELY
+Hlasy Emma, George a Heart jsou přímo v programu, nebo vyber hlas z Windows.
+Sluchátka pilota: všechny hlasy zní jako z přilby, vypneš v Hlas a povely.
+Souhra se hrou: běžná hlášení počkají 2 s, až domluví počítač lodi, a hra se při
+hlášení ztlumí. Naléhavá varování nečekají. Hlasitost hry se pak sama vrátí.
+Povely:
+  1. Vyber tlačítko pro mluvení, které ve hře nic nedělá.
+  2. Naučit všechny: drž tlačítko a řekni povel, každý třikrát.
+  3. Doplnit klávesy přidá do profilu hry klávesy, které chybí (třeba rakety).
+     Profil pak jednou načti ve hře.
+Dokud je okno otevřené, povely se jen zkouší. Jeden povel = jedna akce.
+Mikrofon běží jen při drženém tlačítku. Zvuk nikam neodchází a neukládá se,
+v povely.txt je jen jeho otisk. Sebezničení, katapult a odhoz nákladu hlasem nejdou.
+
+PALUBNÍ SYSTÉMY (tlačítko v hlavním okně)
+  Palubní hlas      skok, palivo, štíty, trup, zóna příměří, vzlet a přistání,
+                    „Too low, terrain“ (letíš pod 100 m), „Pull up“ (do 40 m
+                    rychle klesáš) – obojí jen se zasunutým podvozkem, CrimeStat, úkol
+  Hlídač posádky    jídlo a pití pod 25 %, kyslík pod 30 %, tělesná teplota
+  Kontrolky a skok  oranžové přibývají = pohon se nabíjí, zelenají = zaměřuje se,
+                    běžící zelená = letíš. Platí jen se zasunutým podvozkem.
+  Zvuky kokpitu     cvaknutí páček, náběh a doběh při BAT
+  Lodní deník       denik.csv vedle programu, otevřeš ho v Excelu
+  Checklist         čte položky a čeká, až je splníš. Sám nic nepřepíná.
+  Signatura         napiš číslo ze skeneru, vypíše rudu a počet kamenů
+  Rafinerie         odpočet, běží podle hodin i po restartu programu
+  Druhá obrazovka   stránka v prohlížeči. Pro tablet zaškrtni domácí síť a na
+                    dotaz Windows povol jen Soukromé sítě. Adresu nikomu nedávej.
+Věty hlasu změníš v nastaveni.ini u řádků say. (při zavřeném programu).
+Program jen hlásí. Povel do hry jde vždycky jen po tvém pohybu na panelu.
+
+JAS KONTROLEK
+Panel je umí jen zapnout a vypnout, nižší jas je velmi rychlé blikání.
+Kdyby bylo vidět nebo páčky reagovaly pomalu, vrať jas na Plný.
+
+KDYŽ TO NEFUNGUJE
+- Program se neotevře: vedle něj má být soubor prubeh.txt s popisem chyby.
+  Když tam není, Windows ho vůbec nespustil. Zkus sestavit.bat.
+- "Hra odmítla heslo": zkopíruj ho ze hry znovu.
+- "Hra neběží nebo v ní není zapnutá telemetrie": viz krok 3.
+- Neslyšíš varování: klikni na "Přehrát" vedle posuvníku hlasitosti. Když nic nehraje, zkontroluj
+  ve směšovači hlasitosti Windows, jestli McFlightBuddy není ztlumený.
+- Dole v okně je vidět, co program poslal a proč to hra odmítla.
+- Režim "Klávesnice (záloha)" posílá místo příkazů klávesy. Nevidí stav
+  lodi, takže v něm varování nefunguje a kontrolky ukazují jen polohu páky.
+
+Když Windows program nechtějí spustit: exe není digitálně podepsané.
+Můžeš si ho sestavit sám ze zdrojového kódu dvojklikem na sestavit.bat.
+
+Nastavení: %APPDATA%\PanelBridge\nastaveni.ini
+
+Výchozí klávesy hry (verze 4.10): github.com/hamlet2k/sc-mapper, Copyright (c) 2026
+hamlet2k, licence MIT.
+Hlasy Emma, George a Heart: Kokoro-82M (hexgrad), licence Apache 2.0.
+
+Vytvořil M3CT0S.
+
+AKTUALIZACE
+Program se po spuštění podívá na GitHub, jestli není novější verze. Když je,
+ukáže se žluté tlačítko "Stáhnout verzi ...". Po kliknutí ji stáhne, ověří
+a sám se restartuje. Bez kliknutí se nic nestahuje a program nic neodesílá.
+Hledání vypneš v nastaveni.ini řádkem opt.update=False (při zavřeném programu).
+Ručně: ulož nový soubor vedle jako McFlightBuddy.new.exe a klikni na žluté tlačítko.
+Nastavení, heslo i povely zůstanou, jsou jinde.
+https://github.com/M3CT0S/McFlightBuddy---Star-Citizen-companion

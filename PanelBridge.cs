@@ -1,0 +1,2397 @@
+﻿// PanelBridge - Logitech/Saitek Pro Flight Switch Panel -> Star Citizen (oficialni telemetrie hry, nebo klavesnice)
+// Kompiluje se i prekladacem, ktery je soucasti Windows (viz sestavit.bat), proto jen syntaxe C# 5.
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+[assembly: System.Reflection.AssemblyTitle("McFlightBuddy")]
+[assembly: System.Reflection.AssemblyProduct("McFlightBuddy")]
+[assembly: System.Reflection.AssemblyCompany("M3CT0S")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+
+namespace PanelBridge
+{
+    // ---------- Mapovani ----------
+    enum OutMode { Game, Keyboard }
+
+    class Row
+    {
+        public string Id, Control, Position;
+        public int Bit; public bool Inverted;
+        public string Keys = "";
+        public bool Hold;
+        public bool IsActive(int state) { return (((state >> Bit) & 1) == 1) != Inverted; }
+    }
+
+    static class Map
+    {
+        public const int ValidStateMask = 0xFE000; // otocny prepinac + paka podvozku
+
+        public static List<Row> Defaults()
+        {
+            var rows = new List<Row>();
+            string[] sw = { "BAT", "ALT", "AVIONICS", "FUEL PUMP", "DE-ICE", "PITOT HEAT", "COWL", "PANEL", "BEACON", "NAV", "STROBE", "TAXI", "LANDING" };
+            string[] key = { "U", "I", "O", "P", "", "", "K", "", "", "", "", "", "L" };
+            for (int i = 0; i < sw.Length; i++)
+            {
+                bool cowl = sw[i] == "COWL";
+                rows.Add(new Row { Id = sw[i] + "_ON", Control = sw[i], Position = cowl ? "nahoru (CLOSE)" : "zapnuto", Bit = i, Keys = key[i] });
+                rows.Add(new Row { Id = sw[i] + "_OFF", Control = sw[i], Position = cowl ? "dolů" : "vypnuto", Bit = i, Inverted = true, Keys = key[i] });
+            }
+            string[] rot = { "OFF", "R", "L", "BOTH", "START" };
+            for (int i = 0; i < 5; i++)
+                rows.Add(new Row { Id = "ROT_" + rot[i], Control = "Otočný přepínač", Position = rot[i], Bit = 13 + i, Keys = rot[i] == "START" ? "RAlt+R" : "" });
+            rows.Add(new Row { Id = "GEAR_UP", Control = "Páka podvozku", Position = "nahoru", Bit = 18, Keys = "N" });
+            rows.Add(new Row { Id = "GEAR_DOWN", Control = "Páka podvozku", Position = "dolů", Bit = 19, Keys = "N" });
+            return rows;
+        }
+    }
+
+    // ---------- Rozlozeni: co ktera packa dela podle polohy otocneho knofliku ----------
+    class Plan
+    {
+        public const string Common = "SPOLECNE";
+        public static readonly string[] Layers = { Common, "OFF", "R", "L", "BOTH", "START" };
+        public static readonly string[] LayerTitles = { "Společné pro všechny polohy", "OFF", "R", "L", "BOTH", "START" };
+        readonly Dictionary<string, string> map = new Dictionary<string, string>(); // "vrstva|radek" -> akce, "-" = nic
+        public List<string> Errors = new List<string>();
+
+        public string Own(string layer, string row) { string a; lock (map) return map.TryGetValue(layer + "|" + row, out a) ? a : null; }
+        public string Get(string layer, string row) { return Own(layer, row) ?? Own(Common, row) ?? "-"; }
+        public void Set(string layer, string row, string action) { lock (map) { if (action == null) map.Remove(layer + "|" + row); else map[layer + "|" + row] = action; } }
+
+        public static Plan Parse(string text)
+        {
+            var l = new Plan(); string layer = Common; int no = 0; var rows = Map.Defaults();
+            foreach (var raw in text.Split(new[] { '\n' }))
+            {
+                no++;
+                string s = raw.Trim(); int c = s.IndexOf(';'); if (c >= 0) s = s.Substring(0, c).Trim();
+                if (s == "") continue;
+                if (s[0] == '[' && s[s.Length - 1] == ']')
+                {
+                    layer = s.Substring(1, s.Length - 2).Trim();
+                    if (Array.IndexOf(Layers, layer) < 0) { l.Errors.Add("řádek " + no + ": neznámá část [" + layer + "]"); layer = null; }
+                    continue;
+                }
+                if (layer == null) continue;
+                int eq = s.IndexOf('='); string id = eq > 0 ? s.Substring(0, eq).Trim() : "", act = eq > 0 ? s.Substring(eq + 1).Trim() : "";
+                if (rows.Find(r => r.Id == id) == null) { l.Errors.Add("řádek " + no + ": neznámá páčka " + s); continue; }
+                if (act != "-" && GameAction.Find(act) == null) { l.Errors.Add("řádek " + no + ": neznámá funkce " + act); continue; }
+                l.Set(layer, id, act);
+            }
+            return l;
+        }
+        public override string ToString()
+        {
+            var sb = new StringBuilder("; Rozložení McFlightBuddy. Po uložení souboru ho běžící program sám načte.\r\n; Část = poloha otočného knoflíku, SPOLECNE platí všude, kde není nic jiného. \"-\" = nic nedělá.\r\n");
+            foreach (var layer in Layers)
+            {
+                sb.Append("\r\n[" + layer + "]\r\n");
+                foreach (var r in Map.Defaults())
+                {
+                    string a = Own(layer, r.Id); if (a == null) continue;
+                    var g = GameAction.Find(a);
+                    sb.Append(r.Id + " = " + a + (g == null ? "" : " ; " + g.Title) + "\r\n");
+                }
+            }
+            return sb.ToString();
+        }
+        public static string FilePath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rozlozeni.ini"); } }
+
+        public const string Default = @"
+[SPOLECNE]
+BAT_ON=v_power_set_on
+BAT_OFF=v_power_set_off
+ALT_ON=v_power_set_thrusters_on
+ALT_OFF=v_power_set_thrusters_off
+AVIONICS_ON=v_power_set_shields_on
+AVIONICS_OFF=v_power_set_shields_off
+FUEL PUMP_ON=v_power_set_weapons_on
+FUEL PUMP_OFF=v_power_set_weapons_off
+COWL_ON=v_vtol_off
+COWL_OFF=v_vtol_on
+PANEL_ON=v_light_amplification_on
+PANEL_OFF=v_light_amplification_off
+BEACON_ON=auto_decoupled
+BEACON_OFF=auto_coupled
+NAV_ON=v_master_mode_set_nav
+NAV_OFF=v_master_mode_set_scm
+LANDING_ON=v_lights_on
+LANDING_OFF=v_lights_off
+GEAR_UP=v_retract_landing_system
+GEAR_DOWN=v_deploy_landing_system
+ROT_OFF=auto_basic
+ROT_R=v_set_scan_mode
+ROT_L=auto_quantum
+ROT_BOTH=v_set_mining_mode
+ROT_START=v_set_salvage_mode
+DE-ICE_ON=v_ifcs_gravity_compensation_on
+DE-ICE_OFF=v_ifcs_gravity_compensation_off
+PITOT HEAT_ON=v_transform_deploy
+PITOT HEAT_OFF=v_transform_retract
+STROBE_ON=v_ifcs_speed_limiter_on
+STROBE_OFF=v_ifcs_speed_limiter_off
+TAXI_ON=v_atc_request
+[R]
+DE-ICE_ON=v_inc_scan_focus_level
+DE-ICE_OFF=v_dec_scan_focus_level
+PITOT HEAT_ON=v_scanning_trigger_scan
+PITOT HEAT_OFF=-
+STROBE_ON=v_invoke_ping
+STROBE_OFF=v_invoke_ping
+[L]
+DE-ICE_ON=v_toggle_qdrive_engagement
+DE-ICE_OFF=-
+[BOTH]
+DE-ICE_ON=v_mining_use_consumable1
+DE-ICE_OFF=-
+PITOT HEAT_ON=v_mining_use_consumable2
+PITOT HEAT_OFF=-
+STROBE_ON=v_mining_use_consumable3
+STROBE_OFF=-
+TAXI_ON=v_toggle_mining_laser_type
+TAXI_OFF=v_toggle_mining_laser_type
+[START]
+DE-ICE_ON=v_salvage_increase_beam_spacing
+DE-ICE_OFF=v_salvage_decrease_beam_spacing
+PITOT HEAT_ON=v_salvage_toggle_beam_spacing_axis
+PITOT HEAT_OFF=v_salvage_toggle_beam_spacing_axis
+STROBE_ON=v_salvage_cycle_modifiers_focused
+STROBE_OFF=v_salvage_cycle_modifiers_focused
+TAXI_ON=v_salvage_focus_disintegrate
+TAXI_OFF=v_salvage_focus_fracture
+";
+    }
+
+    class Settings
+    {
+        public OutMode Mode = OutMode.Game;
+        public string Pass = ""; // na disku jen sifrovane pro tento ucet Windows
+        public bool Sound = true; public int Volume = 25; public bool Voice = true;
+        public readonly Dictionary<string, string> Say = new Dictionary<string, string> { { "lock", "Enemy lock" }, { "missile", "Missile" }, { "radar", "Radar offline" }, { "gear", "Check gear" } };
+        public string WebKey = "";
+        public readonly Dictionary<string, bool> Opt = new Dictionary<string, bool> { { "update", true }, { "web", false }, { "weblan", false }, { "panelui", false }, { "shipfx", false }, { "headset", true }, { "voicecmd", true }, { "ui.conn", true }, { "ui.sound", true }, { "ui.tools", true }, { "ui.panel", true }, { "ui.log", true } };
+        public string VoiceName = "Emma", TalkKey = "", MicName = ""; public int VoiceWait = 2, Duck = 45; // "" = hlas z Windows, zadne tlacitko, vychozi mikrofon
+        public string GameDir = ""; // slozka user\client\0 ve hre
+        public bool On(string id) { bool b; return !Opt.TryGetValue(Features.Of(id), out b) || b; }
+        public Settings() { for (int i = 0; i < Features.List.Length; i += 2) if (Features.List[i] != "#") Opt[Features.List[i]] = true; for (int i = 0; i < Callouts.Phrases.Length; i += 2) Say[Callouts.Phrases[i]] = Callouts.Phrases[i + 1]; }
+        public int Leds = 0; // 0 plny jas, 1 tlumeny, 2 nejslabsi, 3 vypnuto
+        public bool OnlyInGame = true;
+        public string Process = "StarCitizen";
+        public int TapMs = 100;
+        public List<Row> Rows = Map.Defaults();
+        public volatile Plan Layout = Plan.Parse(Plan.Default);
+        public int KnobMs = 450; // knoflik posle povel az po ustaleni, polohy cestou se preskoci
+
+        public static string DefaultPath
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PanelBridge", "nastaveni.ini"); }
+        }
+
+        public void Save(string path)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("output=" + Mode);
+            sb.AppendLine("sound=" + Sound);
+            sb.AppendLine("leds=" + Leds);
+            sb.AppendLine("volume=" + Volume);
+            sb.AppendLine("voice=" + Voice);
+            sb.AppendLine("voicename=" + VoiceName); sb.AppendLine("voicewait=" + VoiceWait); sb.AppendLine("duck=" + Duck); sb.AppendLine("talkkey=" + TalkKey); sb.AppendLine("mic=" + MicName);
+            if (GameDir != "") sb.AppendLine("gamedir=" + GameDir);
+            if (WebKey != "") sb.AppendLine("webkey=" + WebKey);
+            foreach (var kv in Opt) sb.AppendLine("opt." + kv.Key + "=" + kv.Value);
+            foreach (var kv in Say) sb.AppendLine("say." + kv.Key + "=" + kv.Value);
+            if (Pass != "") sb.AppendLine("pass=" + Convert.ToBase64String(ProtectedData.Protect(Encoding.ASCII.GetBytes(Pass), null, DataProtectionScope.CurrentUser)));
+            sb.AppendLine("onlyInGame=" + OnlyInGame);
+            sb.AppendLine("process=" + Process);
+            sb.AppendLine("tapMs=" + TapMs);
+            foreach (var r in Rows) sb.AppendLine("row2." + r.Id + "=" + r.Keys + "||" + (r.Hold ? "hold" : "tap"));
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+        }
+
+        public static Settings Load(string path)
+        {
+            var s = new Settings();
+            if (!File.Exists(path)) return s;
+            foreach (var line in File.ReadAllLines(path, Encoding.UTF8))
+            {
+                int eq = line.IndexOf('=');
+                if (eq < 1) continue;
+                string k = line.Substring(0, eq), v = line.Substring(eq + 1).Trim();
+                int n; bool b;
+                if (k == "output") s.Mode = v == "Keyboard" ? OutMode.Keyboard : OutMode.Game;
+                else if (k == "sound" && bool.TryParse(v, out b)) s.Sound = b;
+                else if (k == "gamedir") s.GameDir = v;
+                else if (k == "voicename") s.VoiceName = v; else if (k == "talkkey") s.TalkKey = v; else if (k == "mic") s.MicName = v;
+                else if (k == "voicewait" && int.TryParse(v, out n)) s.VoiceWait = Math.Max(0, Math.Min(5, n));
+                else if (k == "duck" && int.TryParse(v, out n)) s.Duck = Math.Max(10, Math.Min(100, n));
+                else if (k == "webkey" && v.Length >= 10) s.WebKey = v;
+                // starsi verze mela jen dva spolecne vypinace
+                else if (k == "opt.callouts" && v == "False") foreach (var id in new[] { "shields", "hull", "toolow", "pullup", "gearup", "landing", "qready", "arrive", "qdone", "h2", "qfuel", "armin", "crime", "objective" }) s.Opt[id] = false;
+                else if (k == "opt.crew" && v == "False") foreach (var id in new[] { "food", "water", "oxygen", "temp" }) s.Opt[id] = false;
+                else if (k.StartsWith("opt.") && s.Opt.ContainsKey(k.Substring(4)) && bool.TryParse(v, out b)) s.Opt[k.Substring(4)] = b;
+                else if (k == "voice" && bool.TryParse(v, out b)) s.Voice = b;
+                else if (k.StartsWith("say.") && s.Say.ContainsKey(k.Substring(4))) s.Say[k.Substring(4)] = v;
+                else if (k == "volume" && int.TryParse(v, out n)) s.Volume = Math.Max(0, Math.Min(100, n));
+                else if (k == "leds" && int.TryParse(v, out n)) s.Leds = Math.Max(0, Math.Min(3, n));
+                else if (k == "pass") { try { s.Pass = Encoding.ASCII.GetString(ProtectedData.Unprotect(Convert.FromBase64String(v), null, DataProtectionScope.CurrentUser)); } catch { } }
+                else if (k == "onlyInGame" && bool.TryParse(v, out b)) s.OnlyInGame = b;
+                else if (k == "process" && v != "") s.Process = v;
+                else if (k == "tapMs" && int.TryParse(v, out n)) s.TapMs = Math.Max(20, Math.Min(2000, n));
+                else if (k.StartsWith("row2."))
+                {
+                    var r = s.Rows.Find(x => x.Id == k.Substring(5));
+                    var p = v.Split(new[] { '|' });
+                    if (r == null || p.Length != 3) continue;
+                    KeyCombo c;
+                    r.Keys = KeyCombo.TryParse(p[0], out c) ? p[0] : "";
+                    r.Hold = p[2] == "hold";
+                }
+            }
+            return s;
+        }
+    }
+
+    // ---------- Klavesy (fyzicke pozice, nazvy podle US klavesnice) ----------
+    class KeyCombo
+    {
+        public List<int> Codes = new List<int>(); // scan kod, 0x100 = rozsirena klavesa
+        static readonly Dictionary<string, int> names = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<int, string> codes = new Dictionary<int, string>();
+
+        static void Seq(int first, params string[] list) { for (int i = 0; i < list.Length; i++) Add(list[i], first + i); }
+        static void Add(string n, int c) { names[n] = c; codes[c] = n; }
+        static KeyCombo()
+        {
+            Seq(0x01, "Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "Equals", "Backspace", "Tab");
+            Seq(0x10, "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "Enter", "LCtrl");
+            Seq(0x1E, "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "`", "LShift", "\\");
+            Seq(0x2C, "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "RShift", "NumMultiply", "LAlt", "Space", "CapsLock");
+            Seq(0x3B, "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10");
+            Seq(0x46, "ScrollLock", "Num7", "Num8", "Num9", "NumMinus", "Num4", "Num5", "Num6", "NumPlus", "Num1", "Num2", "Num3", "Num0", "NumDot");
+            Add("F11", 0x57); Add("F12", 0x58); Add("IntlBackslash", 0x56);
+            Add("NumEnter", 0x11C); Add("RCtrl", 0x11D); Add("NumDivide", 0x135); Add("RAlt", 0x138);
+            Add("Home", 0x147); Add("Up", 0x148); Add("PageUp", 0x149); Add("Left", 0x14B); Add("Right", 0x14D);
+            Add("End", 0x14F); Add("Down", 0x150); Add("PageDown", 0x151); Add("Insert", 0x152); Add("Delete", 0x153);
+        }
+        public static string Name(int code) { string n; return codes.TryGetValue(code, out n) ? n : null; }
+        public static bool IsModifier(int c) { return c == 0x1D || c == 0x11D || c == 0x38 || c == 0x138 || c == 0x2A || c == 0x36; }
+
+        public static bool TryParse(string text, out KeyCombo combo)
+        {
+            combo = new KeyCombo();
+            if (string.IsNullOrEmpty(text)) return true;
+            foreach (var part in text.Split(new[] { '+' }))
+            {
+                int c;
+                if (!names.TryGetValue(part.Trim(), out c)) { combo = null; return false; }
+                combo.Codes.Add(c);
+            }
+            return true;
+        }
+    }
+
+    // ---------- Vystupy ----------
+    interface IOutput
+    {
+        void Key(int code, bool down);
+        string Action(GameAction a);   // null = hra prijala, jinak duvod
+        string Raw();                   // stav letu v surove podobe, jen do protokolu
+        bool? GameState(string id);     // null = neznamy stav
+    }
+
+    class WinOutput : IOutput
+    {
+        readonly Telemetry tele;
+        public WinOutput(Telemetry t) { tele = t; }
+        public void Key(int code, bool down)
+        {
+            var i = new Native.INPUT();
+            i.type = 1;
+            i.u.ki.wScan = (ushort)(code & 0xFF);
+            i.u.ki.dwFlags = 0x0008u | ((code & 0x100) != 0 ? 0x0001u : 0u) | (down ? 0u : 0x0002u);
+            Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Native.INPUT)));
+        }
+        public string Action(GameAction a) { return tele.Trigger(a.Name, a.HoldMs); }
+        public bool? GameState(string id) { return tele.State(id); }
+        public string Raw() { return tele.FlightRaw(); }
+    }
+
+    // ---------- Funkce hry ----------
+    class GameAction
+    {
+        public string Name, Title, State; public bool Desired; public int HoldMs;
+        public static readonly List<GameAction> All = new List<GameAction>();
+        static void Pair(string title, string onWord, string offWord, string on, string off, string state)
+        {
+            All.Add(new GameAction { Name = on, Title = title + ": " + onWord, State = state, Desired = true });
+            All.Add(new GameAction { Name = off, Title = title + ": " + offWord, State = state, Desired = false });
+        }
+        static void One(string title, string name) { One(title, name, "", 0); }
+        static void One(string title, string name, string state, int hold) { All.Add(new GameAction { Name = name, Title = title, State = state, Desired = true, HoldMs = hold }); }
+        static GameAction()
+        {
+            Pair("Podvozek", "vysunout", "zasunout", "v_deploy_landing_system", "v_retract_landing_system", "gear");
+            Pair("Napájení lodi", "zapnout", "vypnout", "v_power_set_on", "v_power_set_off", "power");
+            Pair("Motory", "zapnout", "vypnout", "v_power_set_thrusters_on", "v_power_set_thrusters_off", "engines");
+            Pair("Štíty", "zapnout", "vypnout", "v_power_set_shields_on", "v_power_set_shields_off", "shields");
+            Pair("Zbraně", "zapnout", "vypnout", "v_power_set_weapons_on", "v_power_set_weapons_off", "weapons");
+            Pair("Světla", "zapnout", "vypnout", "v_lights_on", "v_lights_off", "lights");
+            Pair("VTOL", "zapnout", "vypnout", "v_vtol_on", "v_vtol_off", "vtol");
+            Pair("Noční vidění", "zapnout", "vypnout", "v_light_amplification_on", "v_light_amplification_off", "night");
+            Pair("Omezovač rychlosti", "zapnout", "vypnout", "v_ifcs_speed_limiter_on", "v_ifcs_speed_limiter_off", "limiter");
+            Pair("Ochrana proti přetížení", "zapnout", "vypnout", "v_ifcs_gsafe_on", "v_ifcs_gsafe_off", "gsafe");
+            Pair("Vyrovnání gravitace", "zapnout", "vypnout", "v_ifcs_gravity_compensation_on", "v_ifcs_gravity_compensation_off", "gravity");
+            Pair("Křídla / transformace", "roztáhnout", "složit", "v_transform_deploy", "v_transform_retract", "transform");
+            Pair("Hlavní režim", "NAV", "SCM", "v_master_mode_set_nav", "v_master_mode_set_scm", "nav");
+            Pair("Zaměřování zbraní", "zamknout", "uvolnit", "v_weapon_gimbals_state_set_locked", "v_weapon_gimbals_state_set_unlocked", "");
+            Pair("Let", "decoupled", "coupled", "auto_decoupled", "auto_coupled", "decoupled");
+            One("Křídla / transformace: přepnout", "v_transform_cycle");
+            One("Let: přepnout coupled / decoupled", "v_ifcs_vector_decoupling_toggle");
+            One("Základní režim (řídí se páčkou NAV)", "auto_basic"); One("Kvantový režim (v SCM zapne NAV)", "auto_quantum");
+            One("Obrazovka: let", "v_set_flight_mode", "op2", 0); One("Obrazovka: zbraně", "v_set_guns_mode", "op3", 0);
+            One("Obrazovka: skenování", "v_set_scan_mode", "op6", 0); One("Obrazovka: kvantový skok", "v_set_quantum_mode", "op8", 0);
+            One("Obrazovka: těžba", "v_set_mining_mode", "op7", 0); One("Obrazovka: salvage", "v_set_salvage_mode", "op11", 0);
+            One("Obrazovka: tankování", "v_set_refuel_mode", "op9", 0);
+            One("Připravit k letu", "v_flightready"); One("Požádat o přistání / odlet", "v_atc_request"); One("Požádat o nákladovou plochu", "v_atc_loading_area_request");
+            One("Dokování: požádat", "v_toggle_docking_request"); One("Kvantový skok: spustit / zrušit", "v_toggle_qdrive_engagement");
+            One("Radar: ping", "v_invoke_ping", "", 800); One("Sken: skenovat cíl", "v_scanning_trigger_scan", "", 3000);
+            One("Sken: zúžit", "v_inc_scan_focus_level"); One("Sken: rozšířit", "v_dec_scan_focus_level");
+            One("Těžba: modul 1", "v_mining_use_consumable1"); One("Těžba: modul 2", "v_mining_use_consumable2"); One("Těžba: modul 3", "v_mining_use_consumable3");
+            One("Těžba: trvalý modul", "v_mining_use_permanent_modifier"); One("Těžba: laser lámání / sběr", "v_toggle_mining_laser_type"); One("Těžba: ODHODIT nestabilní náklad", "v_jettison_volatile_cargo");
+            One("Salvage: paprsky dál od sebe", "v_salvage_increase_beam_spacing"); One("Salvage: paprsky blíž k sobě", "v_salvage_decrease_beam_spacing");
+            One("Salvage: otočit osu paprsků", "v_salvage_toggle_beam_spacing_axis"); One("Salvage: další nástavec", "v_salvage_cycle_modifiers_focused");
+            One("Salvage: rozpad (disintegrate)", "v_salvage_focus_disintegrate"); One("Salvage: lámání (fracture)", "v_salvage_focus_fracture");
+            One("Salvage: všechny hlavy", "v_salvage_focus_all_heads"); One("Salvage: levá hlava", "v_salvage_focus_left"); One("Salvage: pravá hlava", "v_salvage_focus_right");
+            One("Salvage: volné míření", "v_salvage_toggle_gimbal_mode"); One("Salvage: vycentrovat míření", "v_salvage_reset_gimbal");
+            One("mobiGlas", "mobiglas"); One("Hvězdná mapa", "v_starmap"); One("Otřít hledí", "visor_wipe"); One("Zavolat cíl", "v_target_hail");
+            One("Sledování hlavy: vycentrovat", "headtrack_recenter_device"); One("Zamávat", "emote_wave");
+        }
+        public static GameAction Find(string name) { return string.IsNullOrEmpty(name) ? null : All.Find(a => a.Name == name); }
+    }
+
+    enum GearState { Unknown = 0, Retracted = 1, Deploying = 2, Deployed = 3, Retracting = 4 }
+
+    // Hlida shodu paky s podvozkem. Sam nikdy nic neposila, jen svetla a varovani.
+    class GearGuard
+    {
+        public bool? Lever; // true = dole
+        public bool Off; // uzivatel vypnul hlidani: kontrolky ukazuji jen skutecny podvozek
+        public event Action Warn;
+        DateTime grace, warnAt; bool known, warned; public bool Warned { get { return warned; } }
+        readonly object gate = new object();
+
+        public void LeverMoved(bool? down, DateTime now)
+        {
+            lock (gate) { if (down == Lever) return; Lever = down; warned = false; grace = now.AddSeconds(2.5); }
+        }
+        public void Commanded(bool ok, DateTime now) { lock (gate) grace = ok ? now.AddSeconds(2.5) : now; }
+
+        // vraci LED: 7 zelena, 63 oranzova (zelena + cervena), 0 zhasnuto; cervena je vyhrazena pro raketu
+        public byte Tick(GearState g, DateTime now)
+        {
+            bool fire = false; byte led;
+            lock (gate)
+            {
+                if (g == GearState.Unknown || Lever == null) { known = false; warned = false; return 0; }
+                if (!known) { known = true; if (grace < now.AddSeconds(1.5)) grace = now.AddSeconds(1.5); }
+                if (g == GearState.Deploying || g == GearState.Retracting) { led = 63; grace = now.AddSeconds(0.5); }
+                else if (Off || (g == GearState.Deployed) == Lever.Value) { led = (byte)(g == GearState.Deployed ? 7 : 0); warned = false; }
+                else if (now < grace) led = 63;
+                else
+                {
+                    if (!warned) { warned = true; fire = true; warnAt = now; }
+                    led = (byte)(Sound.GearLight((now - warnAt).TotalMilliseconds) ? 63 : 0);
+                }
+            }
+            if (fire) { var h = Warn; if (h != null) h(); }
+            return led;
+        }
+    }
+
+    // ---------- Oficialni telemetrie hry (gRPC na 127.0.0.1:2942, od Alpha 5.0) ----------
+    class Telemetry
+    {
+        public int Port = 2942;
+        public event Action<string, bool> Status;
+        volatile string pass; // null = vypnuto
+        volatile Grpc live;
+        readonly object gate = new object();
+        byte[] vehicle; DateTime vehicleAt, actorAt; bool seated = true; long opMode;
+        int version;
+        byte[] actorRaw, weaponsRaw, gameRaw; public readonly ConcurrentQueue<int> Events = new ConcurrentQueue<int>();
+        public Snap Read()
+        {
+            Pb ship = Vehicle(); byte[] a, w, g;
+            lock (gate) { bool fresh = (DateTime.UtcNow - actorAt).TotalSeconds < 10; a = fresh ? actorRaw : null; w = fresh ? weaponsRaw : null; g = fresh ? gameRaw : null; }
+            return Snap.Read(ship, a == null ? null : new Pb(a), ship == null || w == null ? null : new Pb(w), g == null ? null : new Pb(g));
+        }
+
+        public void Start() { new Thread(Loop) { IsBackground = true }.Start(); }
+        public void Configure(string p) { pass = p; Interlocked.Increment(ref version); lock (gate) { vehicle = null; actorRaw = null; } var g = live; if (g != null) g.Close(); }
+        string lastText; int lastVersion = -1;
+        void Say(string s, bool ok) { if (s == lastText && lastVersion == version) return; lastText = s; lastVersion = version; var h = Status; if (h != null) h(s, ok); }
+
+        void Loop()
+        {
+            while (true)
+            {
+                int v = version; string p = pass;
+                if (p == null) { Thread.Sleep(200); continue; }
+                if (p == "") { Say("Chybí heslo ze hry", false); Thread.Sleep(200); continue; }
+                int status = -1; bool any = false;
+                try
+                {
+                    using (var g = new Grpc(Port, 0))
+                    {
+                        live = g;
+                        if (v != version) continue;
+                        Say("Připojuji se ke hře…", false);
+                        g.Connected += delegate { Say("Hra připojena, čekám na loď", true); };
+                        status = g.Call("TelemetryStream", new byte[0], p, delegate(byte[] m) { any = true; Frame(m); });
+                    }
+                }
+                catch (Exception) { }
+                finally { live = null; }
+                lock (gate) { vehicle = null; actorRaw = null; }
+                if (v != version) continue;
+                if (status == 16) { Say("Hra odmítla heslo, vlož ho znovu", false); while (v == version) Thread.Sleep(200); continue; }
+                Say(any ? "Spojení se hrou se přerušilo, zkouším znovu" : "Hra neběží nebo v ní není zapnutá telemetrie", false);
+                for (int i = 0; i < 15 && v == version; i++) Thread.Sleep(200);
+            }
+        }
+
+        public void Frame(byte[] m)
+        {
+            var root = new Pb(m);
+            Pb actor = root.Sub(6);
+            lock (gate)
+            {
+                if (actor != null) actorRaw = actor.ToArray();
+                Pb we = root.Sub(4), ga = root.Sub(9), evs = root.Sub(5); if (we != null) weaponsRaw = we.ToArray(); if (ga != null) gameRaw = ga.ToArray();
+                if (evs != null && Events.Count < 100) foreach (var e in evs.All(1)) Events.Enqueue((int)e.Int(1));
+                if (actor != null) { Pb st = actor.Sub(2); if (st != null) { seated = st.Int(LocomotionField) == LocomotionSeated; opMode = st.Int(5); actorAt = DateTime.UtcNow; } }
+                Pb ve = root.Sub(3);
+                if (ve != null) { Pb st = ve.Sub(2); vehicle = st == null ? null : st.ToArray(); vehicleAt = DateTime.UtcNow; }
+            }
+            Say(Vehicle() != null ? "Hra připojena, čtu stav lodi" : "Hra připojena, čekám na loď", true);
+        }
+        public const int LocomotionField = 1, LocomotionSeated = 3;
+
+        Pb Vehicle()
+        {
+            lock (gate) return vehicle == null || !seated || (DateTime.UtcNow - vehicleAt).TotalSeconds > 3 ? null : new Pb(vehicle);
+        }
+        GearState Deploy(int field)
+        {
+            Pb v = Vehicle(); if (v == null) return GearState.Unknown;
+            Pb f = v.Sub(8); if (f == null) return GearState.Unknown;
+            f = f.Sub(1); if (f == null) return GearState.Unknown;
+            long x = f.Int(field);
+            return x >= 1 && x <= 4 ? (GearState)x : GearState.Unknown;
+        }
+        // Kontrolka lodi: 7 = radar, 9 = zasah, 10 = raketa; 0 = neznamo
+        public int Lamp(int field) { Pb v = Vehicle(), a = v == null ? null : v.Sub(7); return a == null ? 0 : (int)a.Int(field); }
+        static readonly string[] settingNames = { "", "ifcs_coupled", "ifcs_esp", "ifcs_gravity_compensation", "ifcs_g_safe", "ifcs_cruise_mode", "ifcs_spacebreak_enables_boost", "ifcs_speed_limiter", "ifcs_proximity_assist", "ifcs_proximity_assist_landing", "ifcs_stability", "ifcs_core", "advanced_hud_enabled_scm", "advanced_hud_enabled_nav", "advanced_hud_labels", "course_prediction", "ifcs_wind_compensation", "ifcs_g_safe_disabled_by_boost", "ifcs_command_behaviour", "flight_light_amplification" };
+        // Vsechna nastaveni a stavy letu, ktere nejsou plynule cislo. null = nejsi v lodi.
+        public Dictionary<string, long> FlightFlags()
+        {
+            Pb v = Vehicle(), f = v == null ? null : v.Sub(8); if (f == null) return null;
+            var raw = new Dictionary<string, long>(); Pb st = f.Sub(1), se = f.Sub(2), ins = f.Sub(3), pw = v.Sub(9);
+            if (se != null) se.Flags("nastaveni", 1, raw); if (st != null) st.Flags("stav", 0, raw); if (ins != null) ins.Flags("pristroje", 1, raw); if (pw != null) pw.Flags("proud", 0, raw);
+            var named = new Dictionary<string, long>();
+            foreach (var kv in raw)
+            {
+                var p = kv.Key.Split(new[] { '.' }); int n;
+                if (p[0] == "nastaveni" && int.TryParse(p[1], out n) && n < settingNames.Length && settingNames[n] != "") named[settingNames[n] + (p.Length < 3 ? "" : p[2] == "1" ? ".enabled" : p[2] == "2" ? ".active" : "." + p[2])] = kv.Value;
+                else named[kv.Key] = kv.Value;
+            }
+            return named;
+        }
+        public string FlightRaw() { Pb v = Vehicle(), f = v == null ? null : v.Sub(8); f = f == null ? null : f.Sub(1); return f == null ? "" : BitConverter.ToString(f.ToArray()); }
+        public GearState Gear { get { return Deploy(2); } }
+
+        public bool? State(string id)
+        {
+            if (id.StartsWith("op"))
+                lock (gate) return opMode == 0 || !seated || (DateTime.UtcNow - actorAt).TotalSeconds > 3 ? (bool?)null : opMode == int.Parse(id.Substring(2));
+            if (id == "gear" || id == "vtol" || id == "transform")
+            {
+                GearState d = Deploy(id == "gear" ? 2 : id == "vtol" ? 3 : 4);
+                if (d == GearState.Unknown) return null;
+                return d == GearState.Deployed || d == GearState.Deploying;
+            }
+            Pb v = Vehicle(); if (v == null || id == "") return null;
+            if (id == "lights") return v.Int(5) != 0;
+            if (id == "jump") { Pb q = v.Sub(13); return q != null && q.Int(1) == 4; }
+            if (id == "nav") { Pb mm = v.Sub(12); long k = mm == null ? 0 : mm.Int(1); return k == 1 ? true : k == 2 ? (bool?)false : null; }
+            if (id == "decoupled")
+            {
+                Pb fl = v.Sub(8), se = fl == null ? null : fl.Sub(2); if (se == null) return null;
+                Pb co = se.Sub(1); return co == null || co.Int(2) == 0;
+            }
+            if (id == "night" || id == "limiter" || id == "gsafe" || id == "gravity")
+            {
+                Pb f = v.Sub(8), set = f == null ? null : f.Sub(2); if (set == null) return null;
+                if (id == "night") return set.Int(19) != 0;
+                Pb av = set.Sub(id == "limiter" ? 7 : id == "gsafe" ? 4 : 3);
+                return av == null ? (bool?)null : av.Int(1) != 0 || av.Int(2) != 0;
+            }
+            Pb p = v.Sub(9); if (p == null) return null;
+            int field = id == "power" ? 1 : id == "engines" ? 2 : id == "weapons" ? 3 : id == "shields" ? 8 : id == "sensors" ? 7 : id == "coolers" ? 4 : id == "life" ? 5 : id == "gravity" ? 0 : id == "gravgen" ? 6 : 0;
+            return field == 0 ? (bool?)null : p.Int(field) != 0;
+        }
+
+        public string Trigger(string action) { return Trigger(action, 0); }
+        public string Trigger(string action, int holdMs)
+        {
+            string p = pass;
+            if (string.IsNullOrEmpty(p)) return "chybí heslo ze hry";
+            byte[] name = Encoding.ASCII.GetBytes(action);
+            var rq = new List<byte> { 0x0A, (byte)name.Length }; rq.AddRange(name);
+            if (holdMs > 0) { rq.Add(0x10); int hv = holdMs; while (hv >= 128) { rq.Add((byte)(hv % 128 + 128)); hv /= 128; } rq.Add((byte)hv); }
+            byte[] req = rq.ToArray();
+            long result = -1; int st;
+            try
+            {
+                using (var g = new Grpc(Port, 3000 + holdMs)) st = g.Call("TriggerGameAction", req, p, delegate(byte[] m) { result = new Pb(m).Int(1); });
+            }
+            catch (SocketException) { return "hra není připojená"; }
+            catch (IOException) { return "hra neodpověděla"; }
+            if (st == 16) return "hra odmítla heslo";
+            switch (result)
+            {
+                case 1: return null;
+                case 2: return "tuhle funkci hra nezná";
+                case 3: return "teď není k dispozici (nesedíš v lodi?)";
+                case 4: return "moc rychle po sobě, vrať páčku a zkus to za chvíli";
+                case 5: return "hra akci odmítla";
+                case 7: return "v téhle situaci to hra nedovolí";
+            }
+            return "zkontroluj, že je ve hře zapnuté Game Telemetry Actions (kód " + st + ")";
+        }
+    }
+
+    // Cteni protobuf zprav: jen to, co potrebujeme
+    class Pb
+    {
+        readonly byte[] b; readonly int start, end;
+        public Pb(byte[] data) : this(data, 0, data.Length) { }
+        Pb(byte[] data, int s, int e) { b = data; start = s; end = e; }
+        public byte[] ToArray() { var r = new byte[end - start]; Array.Copy(b, start, r, 0, r.Length); return r; }
+        ulong Varint(ref int i)
+        {
+            ulong v = 0; int sh = 0;
+            while (i < end && sh < 64) { byte x = b[i++]; v |= (ulong)(x & 0x7F) << sh; if (x < 128) return v; sh += 7; }
+            throw new InvalidDataException();
+        }
+        bool Find(int field, int wire, out int s, out int e, out ulong val)
+        {
+            bool ok = false; s = e = 0; val = 0; int i = start;
+            while (i < end)
+            {
+                ulong tag = Varint(ref i); int f = (int)(tag >> 3), w = (int)(tag & 7), s0 = i; ulong v = 0;
+                if (w == 0) v = Varint(ref i);
+                else if (w == 1) i += 8;
+                else if (w == 5) i += 4;
+                else if (w == 2) { ulong len = Varint(ref i); if (len > (ulong)(end - i)) throw new InvalidDataException(); s0 = i; i += (int)len; }
+                else throw new InvalidDataException();
+                if (f == field && w == wire) { ok = true; s = s0; e = i; val = v; }
+            }
+            return ok;
+        }
+        // cislo float (4 bajty) nebo double (8 bajtu); kdyz chybi, vrati nahradu
+        public double Num(int field, double missing)
+        {
+            int s, e; ulong v;
+            if (Find(field, 5, out s, out e, out v) && s + 4 <= end) return BitConverter.ToSingle(b, s);
+            if (Find(field, 1, out s, out e, out v) && s + 8 <= end) return BitConverter.ToDouble(b, s);
+            return missing;
+        }
+        public string Str(int field) { int s, e; ulong v; return Find(field, 2, out s, out e, out v) ? Encoding.UTF8.GetString(b, s, e - s) : ""; }
+        public List<Pb> All(int field)
+        {
+            var l = new List<Pb>(); int i = start;
+            while (i < end)
+            {
+                ulong tag = Varint(ref i); int w = (int)(tag & 7);
+                if (w == 0) Varint(ref i); else if (w == 1) i += 8; else if (w == 5) i += 4;
+                else if (w == 2) { ulong len = Varint(ref i); if (len > (ulong)(end - i)) throw new InvalidDataException(); if ((int)(tag >> 3) == field) l.Add(new Pb(b, i, i + (int)len)); i += (int)len; }
+                else throw new InvalidDataException();
+            }
+            return l;
+        }
+        // Rozbali celociselna pole (zapnuto/vypnuto, stavy) i z vnorenych zprav; desetinna cisla a texty vynecha
+        public void Flags(string path, int depth, Dictionary<string, long> to)
+        {
+            int i = start;
+            while (i < end)
+            {
+                ulong tag = Varint(ref i); int w = (int)(tag & 7); string key = path + "." + (tag >> 3);
+                if (w == 0) to[key] = (long)Varint(ref i); else if (w == 1) i += 8; else if (w == 5) i += 4;
+                else if (w == 2) { ulong len = Varint(ref i); if (len > (ulong)(end - i)) return; var sub = new Pb(b, i, i + (int)len); i += (int)len; if (depth > 0) sub.Flags(key, depth - 1, to); }
+                else return;
+            }
+        }
+        public Pb Sub(int field) { int s, e; ulong v; return Find(field, 2, out s, out e, out v) ? new Pb(b, s, e) : null; }
+        public long Int(int field) { int s, e; ulong v; return Find(field, 0, out s, out e, out v) ? (long)v : 0; }
+    }
+
+    // Minimalni gRPC klient pres nesifrovane HTTP/2 (.NET ve Windows ho sam neumi). Jedno volani = jedno spojeni.
+    class Grpc : IDisposable
+    {
+        readonly TcpClient tcp = new TcpClient(); readonly NetworkStream net; readonly int port;
+        public event Action Connected;
+        public Grpc(int p, int timeoutMs)
+        {
+            port = p; tcp.NoDelay = true; tcp.Connect("127.0.0.1", p);
+            if (timeoutMs > 0) { tcp.ReceiveTimeout = timeoutMs; tcp.SendTimeout = timeoutMs; }
+            net = tcp.GetStream();
+        }
+        public void Close() { try { tcp.Close(); } catch { } }
+        public void Dispose() { Close(); }
+
+        void Send(int type, int flags, int stream, byte[] p)
+        {
+            var f = new byte[9 + p.Length];
+            f[0] = (byte)(p.Length >> 16); f[1] = (byte)(p.Length >> 8); f[2] = (byte)p.Length;
+            f[3] = (byte)type; f[4] = (byte)flags; f[8] = (byte)stream;
+            p.CopyTo(f, 9); net.Write(f, 0, f.Length);
+        }
+        byte[] Read(int n)
+        {
+            var r = new byte[n]; int at = 0;
+            while (at < n) { int k = net.Read(r, at, n - at); if (k <= 0) throw new IOException("konec spojeni"); at += k; }
+            return r;
+        }
+        static void Str(List<byte> o, string s)
+        {
+            if (s.Length < 127) o.Add((byte)s.Length);
+            else { o.Add(127); int r = s.Length - 127; while (r >= 128) { o.Add((byte)(r % 128 + 128)); r /= 128; } o.Add((byte)r); }
+            o.AddRange(Encoding.ASCII.GetBytes(s));
+        }
+        static byte[] U32(int v) { return new[] { (byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v }; }
+
+        // Vraci gRPC status (0 = OK, 16 = spatne heslo, -1 = neznamy)
+        public int Call(string method, byte[] request, string pass, Action<byte[]> onMessage)
+        {
+            byte[] pre = Encoding.ASCII.GetBytes("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+            net.Write(pre, 0, pre.Length);
+            Send(4, 0, 0, new byte[] { 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0 }); // bez tabulky hlavicek, bez push
+            var h = new List<byte>();
+            string[] hd = { ":method", "POST", ":scheme", "http", ":path", "/sc.game.telemetry.v1.GameTelemetryService/" + method, ":authority", "127.0.0.1:" + port,
+                            "content-type", "application/grpc", "te", "trailers", "user-agent", "PanelBridge/2", "authorization", "Bearer " + pass };
+            for (int i = 0; i < hd.Length; i += 2) { h.Add(0x10); Str(h, hd[i]); Str(h, hd[i + 1]); }
+            Send(1, 4, 1, h.ToArray());
+            var body = new byte[request.Length + 5];
+            U32(request.Length).CopyTo(body, 1); request.CopyTo(body, 5);
+            Send(0, 1, 1, body);
+
+            var data = new List<byte>(); bool told = false; int status = -1;
+            while (true)
+            {
+                byte[] f = Read(9);
+                int len = f[0] << 16 | f[1] << 8 | f[2], type = f[3], flags = f[4], stream = (f[5] & 0x7F) << 24 | f[6] << 16 | f[7] << 8 | f[8];
+                if (len > 1 << 20) throw new IOException("prilis velky ramec");
+                byte[] p = Read(len);
+                if (type == 4 && (flags & 1) == 0) Send(4, 1, 0, new byte[0]);
+                else if (type == 6 && (flags & 1) == 0) Send(6, 1, 0, p);
+                else if (type == 7) { if (stream == 0) throw new IOException("GOAWAY"); }
+                else if (type == 3 && stream == 1) return status;
+                else if ((type == 1 || type == 9) && stream == 1)
+                {
+                    int s = FindStatus(p); if (s >= 0) status = s;
+                    if (type == 1 && (flags & 1) == 0 && !told) { told = true; var c = Connected; if (c != null) c(); }
+                    if (type == 1 && (flags & 1) != 0) return status;
+                }
+                else if (type == 0 && stream == 1)
+                {
+                    int off = 0, end = len;
+                    if ((flags & 8) != 0) { off = 1; end -= p[0]; }
+                    for (int i = off; i < end; i++) data.Add(p[i]);
+                    while (data.Count >= 5)
+                    {
+                        int ml = data[1] << 24 | data[2] << 16 | data[3] << 8 | data[4];
+                        if (ml < 0 || ml > 1 << 24) throw new IOException("vadna zprava");
+                        if (data.Count < 5 + ml) break;
+                        var m = data.GetRange(5, ml).ToArray(); data.RemoveRange(0, 5 + ml);
+                        onMessage(m);
+                    }
+                    if ((flags & 1) != 0) return status;
+                    if (len > 0) { Send(8, 0, 0, U32(len)); Send(8, 0, 1, U32(len)); }
+                }
+            }
+        }
+        // Hleda "grpc-status" v hlavickach (prosty text, nebo Huffman podle RFC 7541)
+        static readonly byte[] plain = Encoding.ASCII.GetBytes("grpc-status"), huff = { 0x9A, 0xCA, 0xC8, 0xB2, 0x12, 0x34, 0xDA, 0x8F };
+        static int FindStatus(byte[] p)
+        {
+            foreach (var key in new[] { plain, huff })
+                for (int i = 0; i + key.Length + 1 < p.Length; i++)
+                {
+                    int k = 0; while (k < key.Length && p[i + k] == key[k]) k++;
+                    if (k < key.Length) continue;
+                    int at = i + key.Length, n = p[at] & 0x7F; bool hf = (p[at] & 0x80) != 0;
+                    if (n < 1 || n > 2 || at + n >= p.Length) continue;
+                    if (!hf) { int v; if (int.TryParse(Encoding.ASCII.GetString(p, at + 1, n), out v)) return v; continue; }
+                    int bits = p[at + 1] << 8 | (n > 1 ? p[at + 2] : 0xFF), have = n * 8, res = 0; // cislice: 0-2 = 5 bitu, 3-9 = 6 bitu
+                    while (have >= 5)
+                    {
+                        int a = (bits >> 11) & 31, b6 = (bits >> 10) & 63;
+                        if (a <= 2) { res = res * 10 + a; bits = (bits << 5 | 31) & 0xFFFF; have -= 5; }
+                        else if (have >= 6 && b6 >= 0x19 && b6 <= 0x1F) { res = res * 10 + b6 - 0x16; bits = (bits << 6 | 63) & 0xFFFF; have -= 6; }
+                        else break;
+                    }
+                    return res;
+                }
+            return -1;
+        }
+    }
+
+    // ---------- Jadro: zmena stavu panelu -> stisky ----------
+    class Engine
+    {
+        readonly IOutput output; readonly GearGuard guard;
+        readonly Func<bool> gameFocused;
+        readonly BlockingCollection<Action> queue = new BlockingCollection<Action>();
+        readonly Dictionary<string, Action> held = new Dictionary<string, Action>();
+        int? last; int knob, knobTurn; string layer = "OFF";
+        public int CheckMs = 2000, WingMs = 4000; int wingTurn; bool? wingsSeen; // co si pamatujeme u lodi, ktera polohu kridel nehlasi
+        public event Action<string> LayerChanged; public event Action Failed;
+        const int KnobMask = 0x3E000;
+        public volatile Settings Cfg;
+        public volatile bool Paused;
+        public event Action<string> Log;
+
+        public Engine(IOutput o, Settings s, Func<bool> focused, GearGuard g)
+        {
+            output = o; guard = g; Cfg = s; gameFocused = focused;
+            new Thread(delegate()
+            {
+                foreach (var a in queue.GetConsumingEnumerable())
+                    try { a(); } catch (Exception ex) { Say("Chyba: " + ex.Message); }
+            }) { IsBackground = true }.Start();
+        }
+        void Say(string s) { var h = Log; if (h != null) h(s); }
+
+        // Odlozena akce bez blokovani vlaken
+        static readonly HashSet<System.Threading.Timer> timers = new HashSet<System.Threading.Timer>();
+        static void After(int ms, Action a)
+        {
+            System.Threading.Timer t = null;
+            lock (timers)
+            {
+                t = new System.Threading.Timer(delegate { lock (timers) { timers.Remove(t); t.Dispose(); } a(); }, null, ms, Timeout.Infinite);
+                timers.Add(t);
+            }
+        }
+
+        public void Reset() { queue.Add(delegate { last = null; ReleaseAll(); }); }
+        public void ReleaseHeld() { queue.Add(ReleaseAll); }
+        void ReleaseAll() { foreach (var r in new List<Action>(held.Values)) r(); held.Clear(); }
+        public void Flush() { using (var e = new ManualResetEvent(false)) { queue.Add(delegate { e.Set(); }); e.WaitOne(3000); } }
+        public void State(int state) { queue.Add(delegate { Process(state); }); }
+        public void Test(Row r) { queue.Add(delegate { Fire(r, true); }); }
+
+        // jeden stisk klavesy z druhe obrazovky; "" = odeslano, jinak duvod
+        public string Tap(KeyCombo c, int ms)
+        {
+            if (Paused) return "Program je pozastavený.";
+            if (!gameFocused()) return "Hra není na PC v popředí, klikni do ní.";
+            queue.Add(delegate
+            {
+                foreach (int k in c.Codes) { output.Key(k, true); if (c.Codes.Count > 1) Thread.Sleep(15); }
+                Thread.Sleep(ms); for (int i = c.Codes.Count - 1; i >= 0; i--) output.Key(c.Codes[i], false); Thread.Sleep(30);
+            });
+            return "";
+        }
+
+        void Process(int state)
+        {
+            int turned = state & KnobMask;
+            if (last == null) { if (turned != 0) { knob = turned; SetLayer(); } }
+            else if (turned != 0 && turned != knob)
+            {
+                int my = ++knobTurn;
+                if (Cfg.KnobMs <= 0) { knob = turned; SetLayer(); }
+                else
+                {
+                    After(Cfg.KnobMs, delegate
+                    {
+                        queue.Add(delegate { if (my != knobTurn || last == null) return; knob = turned; SetLayer(); Apply((last.Value & ~KnobMask) | knob); });
+                    });
+                }
+            }
+            else if (turned == knob) knobTurn++; // vratil se drive, nez se poloha ustalila
+            Apply((state & ~KnobMask) | knob);
+        }
+
+        void SetLayer()
+        {
+            string[] n = { "OFF", "R", "L", "BOTH", "START" };
+            for (int i = 0; i < 5; i++) if ((knob >> (13 + i) & 1) == 1) layer = n[i];
+            var h = LayerChanged; if (h != null) h(layer);
+        }
+
+        void Apply(int state)
+        {
+            int? prev = last;
+            last = state;
+            if (prev == null) return; // prvni stav je vychozi poloha, nic se neposila
+            foreach (var r in Cfg.Rows)
+            {
+                bool was = r.IsActive(prev.Value), now = r.IsActive(state);
+                if (was && !now)
+                {
+                    Action release;
+                    if (held.TryGetValue(r.Id, out release)) { release(); held.Remove(r.Id); }
+                }
+            }
+            foreach (var r in Cfg.Rows)
+                if (!r.IsActive(prev.Value) && r.IsActive(state)) Fire(r, false);
+        }
+
+        // Poloha packy, ktera ma v tehle vrstve na starosti NAV/SCM (null = zadna ji nema)
+        bool? NavSwitch() { return SwitchOn("nav"); }
+        public bool? SwitchOn(string state)
+        {
+            int? last = this.last;
+            if (last == null) return null;
+            foreach (var r in Cfg.Rows)
+            {
+                if (r.Bit > 12 || !r.IsActive(last.Value)) continue;
+                var a = GameAction.Find(Cfg.Layout.Get(layer, r.Id));
+                if (a != null && a.State == state) return a.Desired;
+            }
+            return null;
+        }
+
+        void FireGame(Row r, string label)
+        {
+            var a = GameAction.Find(Cfg.Layout.Get(layer, r.Id));
+            if (a == null) { Say(label + ": bez funkce"); return; }
+            Run(a, label);
+        }
+        // povel hlasem, stejna cesta jako paka na panelu
+        public void Do(GameAction a, string label)
+        {
+            queue.Add(delegate
+            {
+                if (Paused) { Say(label + " (pozastaveno)"); return; }
+                if (Cfg.Mode != OutMode.Game) { Say(label + ": jde jen při přímém spojení se hrou"); return; }
+                if (a.State == "gear" && guard.Lever != null) { Say(label + ": podvozek ovládá páka na panelu"); return; }
+                Run(a, label);
+            });
+        }
+        void Run(GameAction a, string label)
+        {
+            // hra ma v NAV a SCM jine obrazovky, vybere se ta, ktera existuje; porad jeden povel na jeden pohyb
+            if (a.Name == "auto_basic")
+            {
+                string pick = "v_set_guns_mode";
+                if (output.GameState("nav") == true)
+                {
+                    pick = "v_set_flight_mode";
+                    if (NavSwitch() == false) // NAV zapnul knoflik v poloze L, packa je dole: navrat na OFF ho zase vypne
+                    {
+                        if (output.GameState("jump") == true) Say("Probíhá kvantový skok, NAV nechávám zapnutý. Po skoku otoč knoflíkem na OFF znovu.");
+                        else pick = "v_master_mode_set_scm";
+                    }
+                }
+                a = GameAction.Find(pick);
+            }
+            else if (a.Name == "auto_quantum") a = GameAction.Find(output.GameState("nav") == false ? "v_master_mode_set_nav" : "v_set_quantum_mode");
+            bool gear = a.State == "gear";
+            bool wings = a.State == "transform";
+            bool? now = output.GameState(a.State); bool blind = wings && now == null;
+            if (blind) now = wingsSeen;
+            // Preskocit povel smi jen podvozek (dohoda s pakou), decoupled a kridla (funguje u nich jen prepinac).
+            // Ostatni povely jsou prime zapnout/vypnout a poslou se vzdy: napr. napajeni hra hlasi jako zapnute, i kdyz je vypnute.
+            if (now == a.Desired && (gear || a.State == "decoupled" || wings)) { Say(label + ": " + a.Title + (blind ? " – podle paměti už tak jsou, nic neposláno" : " – loď už v tomhle stavu je, srovnáno")); return; }
+            // hra ma pro tohle funkcni jen prepinaci povel, spravny smer hlida precteny stav vyse
+            string err = output.Action(a.State == "decoupled" ? GameAction.Find("v_ifcs_vector_decoupling_toggle") : wings ? GameAction.Find("v_transform_cycle") : a);
+            if (gear) guard.Commanded(err == null, DateTime.UtcNow);
+            else if (err != null) { var h = Failed; if (h != null) h(); }
+            Say(label + " → " + a.Title + (err == null ? "" : " – NEPROVEDENO: " + err));
+            if (err == null && wings)
+            {
+                if (blind)
+                {
+                    wingsSeen = a.Desired;
+                    string before = output.Raw(); if (before != "") After(8000, delegate { Program.Trace("kridla, stav letu pred/po: " + before + " / " + output.Raw()); });
+                }
+                else
+                {
+                    int turn = ++wingTurn;
+                    After(WingMs, delegate
+                    {
+                        if (turn != wingTurn || output.GameState("transform") != !a.Desired) return;
+                        Say("Křídla se nepohnula: " + a.Title + ". Vrať páčku a zkus to znovu.");
+                        var h = Failed; if (h != null) h();
+                    });
+                }
+            }
+            if (err == null && a.State.StartsWith("op"))
+            {
+                int my = knobTurn;
+                After(CheckMs, delegate
+                {
+                    if (my != knobTurn || output.GameState(a.State) != false) return;
+                    bool? nav = output.GameState("nav"); string cur = "";
+                    foreach (var x in GameAction.All) if (x.State.StartsWith("op") && output.GameState(x.State) == true) cur = x.Title;
+                    Say("Hra na „" + a.Title + "“ nepřepnula. Teď: " + (cur == "" ? "jiný režim" : cur) + ", " + (nav == null ? "NAV/SCM neznámé" : nav.Value ? "NAV" : "SCM") + ". Loď to neumí, nebo přepni páčku NAV a cvakni knoflíkem znovu.");
+                    var h = Failed; if (h != null) h();
+                });
+            }
+        }
+
+        void Fire(Row r, bool test)
+        {
+            string label = r.Control + " " + r.Position;
+            if (Paused && !test)
+            {
+                var pa = GameAction.Find(Cfg.Layout.Get(layer, r.Id));
+                if (Cfg.Mode == OutMode.Game && pa != null && pa.State == "transform") { wingsSeen = pa.Desired; Say(label + " (pozastaveno): zapamatováno, že křídla jsou " + (pa.Desired ? "roztažená" : "složená")); }
+                else Say(label + " (pozastaveno)");
+                return;
+            }
+            var cfg = Cfg;
+            Action down, up; string what;
+            if (cfg.Mode == OutMode.Game) { FireGame(r, label); return; }
+            {
+                KeyCombo c;
+                if (r.Keys == "" || !KeyCombo.TryParse(r.Keys, out c)) { Say(label + ": bez klávesy"); return; }
+                if (cfg.OnlyInGame && !gameFocused()) { Say(label + ": hra není v popředí, neposláno"); return; }
+                down = delegate { foreach (int k in c.Codes) { output.Key(k, true); if (c.Codes.Count > 1) Thread.Sleep(15); } };
+                up = delegate { for (int i = c.Codes.Count - 1; i >= 0; i--) output.Key(c.Codes[i], false); };
+                what = "klávesa " + r.Keys;
+            }
+            down();
+            if (r.Hold && !test) { held[r.Id] = up; what += " (drženo)"; }
+            else { Thread.Sleep(cfg.TapMs); up(); Thread.Sleep(30); }
+            Say(label + " → " + what);
+        }
+    }
+
+    // ---------- USB panel ----------
+    class Panel
+    {
+        public event Action<int> StateChanged;
+        public event Action<bool> Connected;
+        IntPtr ctl = Native.INVALID; int featureLen = 2;
+        readonly object gate = new object();
+
+        bool traced, failed;
+        public void Start() { new Thread(Loop) { IsBackground = true }.Start(); new Thread(Dim) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start(); }
+
+        void Loop()
+        {
+            while (true)
+            {
+                try { RunOnce(); } catch (Exception ex) { if (!failed) Program.Trace("panel: " + ex); failed = true; }
+                Thread.Sleep(1500);
+            }
+        }
+
+        void RunOnce()
+        {
+            if (!traced && !failed) Program.Trace("hledam panel");
+            string path = Native.FindHid("vid_06a3&pid_0d67");
+            if (!traced) Program.Trace(path == null ? "panel nenalezen" : "panel nalezen");
+            traced = true;
+            if (path == null) return;
+            IntPtr rd = Native.Open(path);
+            if (rd == Native.INVALID) return;
+            IntPtr c = Native.Open(path);
+            try
+            {
+                int inLen = 4, fLen = 2;
+                Program.Trace("panel otevren"); Native.Caps(rd, ref inLen, ref fLen);
+                Program.Trace("delky zprav " + inLen + "/" + fLen);
+                lock (gate) { ctl = c; featureLen = fLen; }
+                var h = Connected; if (h != null) h(true);
+                var buf = new byte[inLen];
+                if (c != Native.INVALID && Native.HidD_GetInputReport(c, buf, inLen)) Report(buf);
+                int n;
+                while (Native.ReadFile(rd, buf, inLen, out n, IntPtr.Zero)) if (n >= 4) Report(buf);
+            }
+            finally
+            {
+                lock (gate) ctl = Native.INVALID;
+                Native.CloseHandle(rd);
+                if (c != Native.INVALID) Native.CloseHandle(c);
+                var h = Connected; if (h != null) h(false);
+            }
+        }
+        void Report(byte[] b)
+        {
+            int s = Decode(b);
+            if ((s & Map.ValidStateMask) == 0 && s == 0) return; // prazdna odpoved
+            var h = StateChanged; if (h != null) h(s);
+        }
+        public static int Decode(byte[] b) { return b[1] | (b[2] << 8) | ((b[3] & 0x0F) << 16); }
+
+        // bity: 1,2,4 = zelena N,L,R; 8,16,32 = cervena N,L,R
+        public void Leds(byte bits)
+        {
+            wanted = bits;
+            if (Level == 0 || Level == 3 || bits == 0) Send((byte)(Level == 3 ? 0 : bits));
+            wake.Set();
+        }
+        bool Send(byte bits)
+        {
+            lock (gate)
+            {
+                if (ctl == Native.INVALID) return false;
+                var b = new byte[Math.Max(2, featureLen)];
+                b[1] = bits;
+                return Native.HidD_SetFeature(ctl, b, b.Length);
+            }
+        }
+
+        // Panel umi kontrolky jen zapnout a vypnout. Nizsi jas = velmi rychle blikani.
+        public volatile int Level; volatile byte wanted; public event Action<string> Note;
+        readonly AutoResetEvent wake = new AutoResetEvent(false);
+        void Dim()
+        {
+            while (true)
+            {
+                wake.WaitOne();
+                if (Level != 1 && Level != 2 || wanted == 0) continue;
+                Native.timeBeginPeriod(1);
+                try
+                {
+                    var sw = Stopwatch.StartNew(); int n = 0;
+                    while ((Level == 1 || Level == 2) && wanted != 0)
+                    {
+                        byte w = wanted; bool ok = Send(w);
+                        if (Level == 1) Thread.Sleep(1);
+                        ok &= Send(0);
+                        if (!ok) { Thread.Sleep(300); sw.Restart(); n = 0; continue; }
+                        Thread.Sleep(Level == 1 ? 2 : 4);
+                        if (++n == 400)
+                        {
+                            double ms = sw.Elapsed.TotalMilliseconds / n; sw.Restart(); n = 0;
+                            if (!noted) { noted = true; var h = Note; if (h != null) h("Tlumení kontrolek: jeden cyklus " + ms.ToString("0.0") + " ms" + (ms > 16 ? ", může být vidět blikání" : "")); }
+                        }
+                    }
+                }
+                finally { Native.timeEndPeriod(1); }
+                Send((byte)(Level == 0 ? wanted : 0));
+            }
+        }
+        bool noted;
+    }
+
+    static class Native
+    {
+        public static readonly IntPtr INVALID = new IntPtr(-1);
+        [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr extra; }
+        [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx, dy; public uint data, flags, time; public IntPtr extra; }
+        [StructLayout(LayoutKind.Explicit)] public struct UNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+        [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public UNION u; }
+        [StructLayout(LayoutKind.Sequential)] struct IfData { public int cbSize; public Guid g; public int flags; public IntPtr res; }
+
+        [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] i, int size);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int MessageBoxW(IntPtr w, string text, string title, uint type);
+        [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr w, int attr, ref int value, int size);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr w, string app, string ids);
+        [DllImport("winmm.dll", EntryPoint = "PlaySoundW")] public static extern bool PlaySound(IntPtr data, IntPtr module, uint flags);
+        [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);
+        [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint ms);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+        [DllImport("user32.dll")] public static extern short GetKeyState(int vk);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibrary(string p);
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateFile(string p, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr t);
+        [DllImport("kernel32.dll", SetLastError = true)] public static extern bool ReadFile(IntPtr h, byte[] b, int n, out int read, IntPtr ov);
+        [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+        [DllImport("hid.dll")] static extern void HidD_GetHidGuid(out Guid g);
+        [DllImport("hid.dll")][return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_SetFeature(IntPtr h, byte[] b, int n);
+        [DllImport("hid.dll")][return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetInputReport(IntPtr h, [In, Out] byte[] b, int n);
+        [DllImport("hid.dll")][return: MarshalAs(UnmanagedType.U1)] static extern bool HidD_GetPreparsedData(IntPtr h, out IntPtr d);
+        [DllImport("hid.dll")][return: MarshalAs(UnmanagedType.U1)] static extern bool HidD_FreePreparsedData(IntPtr d);
+        [DllImport("hid.dll")] static extern int HidP_GetCaps(IntPtr d, [Out] ushort[] caps);
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] static extern IntPtr SetupDiGetClassDevs(ref Guid g, IntPtr e, IntPtr w, int flags);
+        [DllImport("setupapi.dll")] static extern bool SetupDiEnumDeviceInterfaces(IntPtr s, IntPtr d, ref Guid g, int i, ref IfData data);
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr s, ref IfData d, IntPtr det, int size, out int need, IntPtr info);
+        [DllImport("setupapi.dll")] static extern bool SetupDiDestroyDeviceInfoList(IntPtr s);
+
+        public static string ForegroundProcess()
+        {
+            uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+            if (pid == 0) return "";
+            try { using (var p = Process.GetProcessById((int)pid)) return p.ProcessName; } catch { return ""; }
+        }
+        public static IntPtr Open(string path)
+        {
+            IntPtr h = CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            return h != INVALID ? h : CreateFile(path, 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        }
+        public static void Caps(IntPtr h, ref int inLen, ref int featLen)
+        {
+            IntPtr d;
+            if (!HidD_GetPreparsedData(h, out d)) return;
+            var c = new ushort[32];
+            HidP_GetCaps(d, c);
+            HidD_FreePreparsedData(d);
+            if (c[2] >= 4) inLen = c[2];
+            if (c[4] >= 2) featLen = c[4];
+        }
+        public static List<string> HidPaths()
+        {
+            var list = new List<string>();
+            Guid g; HidD_GetHidGuid(out g);
+            IntPtr s = SetupDiGetClassDevs(ref g, IntPtr.Zero, IntPtr.Zero, 0x12);
+            if (s == INVALID) return list;
+            try
+            {
+                for (int i = 0; ; i++)
+                {
+                    var d = new IfData(); d.cbSize = Marshal.SizeOf(typeof(IfData));
+                    if (!SetupDiEnumDeviceInterfaces(s, IntPtr.Zero, ref g, i, ref d)) break;
+                    int need; SetupDiGetDeviceInterfaceDetail(s, ref d, IntPtr.Zero, 0, out need, IntPtr.Zero);
+                    if (need <= 0) continue;
+                    IntPtr m = Marshal.AllocHGlobal(need);
+                    try
+                    {
+                        Marshal.WriteInt32(m, IntPtr.Size == 8 ? 8 : 6);
+                        int x;
+                        if (SetupDiGetDeviceInterfaceDetail(s, ref d, m, need, out x, IntPtr.Zero))
+                            list.Add(Marshal.PtrToStringUni(new IntPtr(m.ToInt64() + 4)));
+                    }
+                    finally { Marshal.FreeHGlobal(m); }
+                }
+            }
+            finally { SetupDiDestroyDeviceInfoList(s); }
+            return list;
+        }
+        public static string FindHid(string idPart)
+        {
+            return HidPaths().Find(p => p.ToLowerInvariant().Contains(idPart));
+        }
+    }
+
+    // ---------- Okno ----------
+    // ---------- Zvuk: vlastni tony pres bezny zvukovy vystup (Console.Beep casto neni slyset) ----------
+    static class Sound
+    {
+        static readonly object gate = new object();
+        const int Rate = 44100;
+        public static volatile int Volume = 25; // 0-100
+        // tony: kmitocet, delka v ms, ... (0 Hz = ticho), plna hlasitost
+        public static List<short> Tones(params int[] tones)
+        {
+            var o = new List<short>();
+            for (int i = 0; i < tones.Length; i += 2)
+            {
+                int n = Rate * tones[i + 1] / 1000;
+                for (int k = 0; k < n; k++)
+                {
+                    double edge = Math.Min(1.0, Math.Min(k, n - k) / 220.0); // bez lupnuti
+                    double x = 2 * Math.PI * tones[i] * k / Rate;
+                    o.Add((short)(tones[i] == 0 ? 0 : 20000 * edge * (0.8 * Math.Sin(x) + 0.2 * Math.Sin(3 * x))));
+                }
+            }
+            return o;
+        }
+        // smicha hlas do zvuku od daneho mista, tony pod nim ztisi
+        public static void Mix(List<short> o, short[] voice, int from)
+        {
+            if (voice == null) return;
+            while (o.Count < from + voice.Length) o.Add(0);
+            for (int i = 0; i < voice.Length; i++) o[from + i] = (short)Math.Max(-32000, Math.Min(32000, o[from + i] * 0.35 + voice[i]));
+        }
+        public static byte[] Wrap(List<short> data)
+        {
+            double amp = Volume * Volume / 10000.0; // kvadraticky, aby posuvnik odpovidal sluchu
+            int total = data.Count;
+            var ms = new MemoryStream(); var w = new BinaryWriter(ms);
+            w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + total * 2); w.Write(Encoding.ASCII.GetBytes("WAVEfmt ")); w.Write(16);
+            w.Write((short)1); w.Write((short)1); w.Write(Rate); w.Write(Rate * 2); w.Write((short)2); w.Write((short)16);
+            w.Write(Encoding.ASCII.GetBytes("data")); w.Write(total * 2);
+            foreach (short v in data) w.Write((short)(v * amp));
+            w.Flush(); return ms.ToArray();
+        }
+        public static byte[] Wav(params int[] tones) { return Wrap(Tones(tones)); }
+        static void Once(string phrase, params int[] tones) { var o = Tones(tones); var say = Voice.Get(phrase); Mix(o, say, o.Count); if (say != null && Volume > 0) Ducker.During((o.Count + 4000.0) / Rate); o.AddRange(new short[Rate * 3 / 10]); Play(Wrap(o), false); }
+        static IntPtr playing; static bool looping; static DateTime busyUntil;
+        // Hlaseni cekaji ve fronte, az dohraje predchozi zvuk. Naléhavé zvuky (raketa, zaměření) frontu predbehnou.
+        static readonly List<KeyValuePair<string, DateTime>> later = new List<KeyValuePair<string, DateTime>>(); static Thread pump;
+        public static void Later(string phrase)
+        {
+            lock (later)
+            {
+                if (later.Count < 8) if (Urgent(phrase)) later.Insert(0, new KeyValuePair<string, DateTime>(phrase, DateTime.UtcNow)); else later.Add(new KeyValuePair<string, DateTime>(phrase, DateTime.UtcNow.AddSeconds(phrase.StartsWith("ck.") ? 0 : Wait)));
+                if (pump == null) { pump = new Thread(Pump) { IsBackground = true }; pump.Start(); }
+            }
+        }
+        // bezne hlaseni pocka, az domluvi pocitac lodi; nalehave jde hned a predbehne ostatni
+        public static volatile int Wait = 2;
+        public static bool Urgent(string id) { return id == "pullup" || id == "toolow" || id == "gearup" || id == "shields" || id == "hull50" || id == "hull25" || id == "oxygen" || id == "arrive"; }
+        public static Func<bool> Quiet = delegate { return false; }; // behem mluveni do mikrofonu program mlci
+        static bool Idle { get { lock (gate) return !looping && DateTime.UtcNow >= busyUntil; } }
+        static void Pump()
+        {
+            while (true)
+            {
+                Thread.Sleep(40);
+                // "pull up" na nic neceka a prerusi i jine hlaseni (krome rakety)
+                bool pull = false; lock (later) { int p = later.FindIndex(x => x.Key == "pullup"); if (p >= 0) { pull = (DateTime.UtcNow - later[p].Value).TotalSeconds < 3; later.RemoveAt(p); if (pull) later.RemoveAll(x => x.Key == "toolow"); } }
+                if (pull) { Say("pullup"); continue; }
+                if (!Idle || Quiet()) continue;
+                string id = null; lock (later) for (int i = 0; i < later.Count; i++) if (DateTime.UtcNow >= later[i].Value) { var x = later[i]; later.RemoveAt(i); if ((DateTime.UtcNow - x.Value).TotalSeconds < 8) id = x.Key; break; }
+                if (id != null) Say(id);
+            }
+        }
+        // zkouska z nabidky: hned, bez cekani ve fronte
+        public static void Test(string id) { lock (later) later.Clear(); if (id == "refinery") Ding(); else Say(id); }
+        static void Say(string id)
+        {
+                if (id == "pullup" || id == "toolow") Ground(id == "pullup");
+                else if (id == "shields" || id == "hull50" || id == "hull25") Hit(id);
+                else if (Voice.Get(id) != null) Once(id, 0, 40);
+        }
+        // zvuk s klouzavym tonem; ostry = tvrdsi barva
+        static void Chirp(List<short> o, double from, double to, int ms, int gap, double amp, bool sharp)
+        {
+            int n = Rate * ms / 1000; double ph = 0;
+            for (int k = 0; k < n; k++) { double u = k / (double)n; ph += 2 * Math.PI * (from + (to - from) * u) / Rate; double x = Math.Sin(ph); if (sharp) x = Math.Tanh(1.5 * x); o.Add((short)(amp * x * Math.Min(1, Math.Min(k, n - k) / 130.0))); }
+            o.AddRange(new short[Rate * gap / 1000]);
+        }
+        // Zeme: "too low" jen zacvrlika kolem hlasu, "pull up" ostreji; hlas sam zni vzdy cisty
+        public static List<short> GroundSound(bool pull, short[] say)
+        {
+            var o = new List<short>();
+            if (pull)
+            {
+                for (int i = 0; i < 3; i++) Chirp(o, 650, 1700, 75, 20, 13000, true); o.AddRange(new short[Rate * 40 / 1000]); int at = o.Count; if (say != null) o.AddRange(new short[say.Length]); Mix(o, say, at); // pod hlasem ticho
+                o.AddRange(new short[Rate * 40 / 1000]); for (int i = 0; i < 3; i++) Chirp(o, 650, 1700, 75, 20, 13000, true);
+            }
+            else
+            {
+                for (int i = 0; i < 3; i++) Chirp(o, 1300, 2300, 45, 30, 12000, false); o.AddRange(new short[Rate * 40 / 1000]); int at = o.Count; if (say != null) o.AddRange(new short[say.Length]); Mix(o, say, at);
+                o.AddRange(new short[Rate * 50 / 1000]); for (int i = 0; i < 3; i++) Chirp(o, 1300, 2300, 45, 30, 12000, false);
+            }
+            return o;
+        }
+        // Zasah: stity = dvakrat stoupajici houkacka, trup = hluboky dvojity uder (kriticky trikrat), pak hlas
+        public static List<short> HitSound(string id, short[] say)
+        {
+            var o = new List<short>(new short[Rate * 40 / 1000]);
+            if (id == "shields") for (int i = 0; i < 2; i++) { Chirp(o, 420, 980, 330, 0, 14000, true); Chirp(o, 980, 420, 130, 40, 14000, true); }
+            else for (int i = 0; i < (id == "hull25" ? 3 : 2); i++) { Chirp(o, 520, 500, 110, 25, 14000, true); Chirp(o, 330, 300, 170, 90, 14000, true); }
+            o.AddRange(new short[Rate * 40 / 1000]); int at = o.Count; if (say != null) o.AddRange(new short[say.Length]); Mix(o, say, at); return o;
+        }
+        static void Hit(string id)
+        {
+            var o = HitSound(id, Voice.Get(id)); if (Volume > 0) Ducker.During((o.Count + 2000.0) / Rate); o.AddRange(new short[Rate * 3 / 10]); Play(Wrap(o), false);
+        }
+        static void Ground(bool pull)
+        {
+            var o = GroundSound(pull, Voice.Get(pull ? "pullup" : "toolow")); if (Volume > 0) Ducker.During((o.Count + 2000.0) / Rate); o.AddRange(new short[Rate * 3 / 10]); Play(Wrap(o), false);
+        }
+        public static void Ding() { Once("refinery", 0, 60, 880, 140, 1175, 260, 0, 100); }
+        static readonly Random rnd = new Random();
+        // cvaknuti prepinace: dva kratke sumove impulzy
+        public static void Click()
+        {
+            if (!Idle) return;
+            var o = new List<short>(); lock (rnd) for (int k = 0; k < Rate * 60 / 1000; k++) { double t = k / (double)Rate, a = Math.Exp(-t * 420) + (t > 0.022 ? 0.6 * Math.Exp(-(t - 0.022) * 500) : 0); o.Add((short)(26000 * a * (rnd.NextDouble() * 1.2 - 0.6))); }
+            Play(Wrap(o), false);
+        }
+        // nabeh a dobeh systemu
+        public static void Power(bool on)
+        {
+            if (!Idle) return;
+            var o = new List<short>(); double ph = 0; int n = Rate * 12 / 10;
+            for (int k = 0; k < n; k++)
+            {
+                double t = k / (double)n, u = on ? 1 - Math.Pow(1 - t, 2) : Math.Pow(1 - t, 2), env = Math.Min(1, Math.Min(t, 1 - t) * 8);
+                ph += 2 * Math.PI * (70 + 330 * u) / Rate; o.Add((short)(9000 * env * (Math.Sin(ph) + 0.4 * Math.Sin(2 * ph) + 0.25 * Math.Sin(3 * ph))));
+            }
+            Play(Wrap(o), false);
+        }
+        // Hraje na pozadi a novy zvuk nahradi predchozi. Smycku (raketu) jine zvuky neprerusi.
+        static void Play(byte[] wav, bool loop)
+        {
+            if (Volume <= 0) return;
+            lock (gate)
+                try
+                {
+                    if (looping && !loop) return;
+                    IntPtr m = Marshal.AllocHGlobal(wav.Length); Marshal.Copy(wav, 0, m, wav.Length);
+                    bool ok = Native.PlaySound(m, IntPtr.Zero, 0x7u | (loop ? 0x8u : 0u)); // ASYNC | NODEFAULT | MEMORY | LOOP
+                    if (playing != IntPtr.Zero) Marshal.FreeHGlobal(playing);
+                    playing = m; looping = loop; busyUntil = DateTime.UtcNow.AddSeconds((wav.Length - 44) / 2.0 / Rate - (loop ? 0 : 0.2)); // na konci je 0,3 s ticha, at zvukovka nelupne
+                    if (!ok) Program.Trace("zvuk se nepodarilo prehrat");
+                }
+                catch (Exception ex) { Program.Trace("zvuk: " + ex.Message); }
+        }
+        public static void Stop()
+        {
+            lock (gate)
+                try
+                {
+                    Native.PlaySound(IntPtr.Zero, IntPtr.Zero, 0); looping = false; busyUntil = DateTime.MinValue;
+                    if (playing != IntPtr.Zero) { Marshal.FreeHGlobal(playing); playing = IntPtr.Zero; }
+                }
+                catch { looping = false; }
+        }
+        // vsechny tri kontrolky ve stejnem rytmu jako Alarm (170 ms ton, 80 ms ticho), po zvuku pokracuji dal
+        public static bool GearLight(double ms) { return ms >= 60 && (ms - 60) % 250 < 170; }
+        public static void Alarm() { Once("gear", 0, 60, 1000, 170, 0, 80, 1000, 170, 0, 80, 1000, 170, 0, 120); }
+        public static void Refused() { Play(Wav(0, 60, 420, 280, 0, 60), false); }
+        public static void Radar() { Once("radar", 0, 60, 900, 160, 0, 40, 600, 260, 0, 120); }
+        // Zamereni: dvakrat rychle zacvrlika, pak hlas, neopakuje se
+        public static void Locked()
+        {
+            Once("lock", LockTones);
+        }
+        static readonly int[] LockTones = { 0, 60, 1850, 45, 1300, 45, 1850, 45, 1300, 45, 1850, 45, 1300, 45, 0, 180,
+                                            1850, 45, 1300, 45, 1850, 45, 1300, 45, 1850, 45, 1300, 45, 0, 120 };
+        // kontrolka N ve stejnem rytmu: sviti s vyssim tonem; null = zvuk uz skoncil
+        public static bool? LockLight(double ms)
+        {
+            if (ms < 0) return null;
+            for (int i = 0; i < LockTones.Length; i += 2) { if (ms < LockTones[i + 1]) return LockTones[i] == 1850; ms -= LockTones[i + 1]; }
+            return null;
+        }
+        // Raketa: houkani dokola po celou dobu letu, hlas zazni pres nej vzdy na zacatku smycky
+        public static void Missile()
+        {
+            var o = new List<short>(); for (int i = 0; i < 12; i++) o.AddRange(Tones(680, 190, 0, 130));
+            short[] v = Voice.Get("missile"); if (v != null && v.Length + Rate / 4 < o.Count) Mix(o, v, Rate / 4);
+            Play(Wrap(o), true);
+        }
+    }
+
+    // Hlas z Windows (SAPI). Vety se pripravi jednou po spusteni a prehravaji se jako soucast zvuku.
+    static class Voice
+    {
+        static readonly Dictionary<string, short[]> ready = new Dictionary<string, short[]>();
+        public static volatile bool On = true; static int turn;
+        public static short[] Get(string id) { short[] v; lock (ready) return On && ready.TryGetValue(id, out v) ? v : null; }
+
+        static object Do(object o, string name, System.Reflection.BindingFlags f, params object[] a) { return o.GetType().InvokeMember(name, f, null, o, a); }
+        const System.Reflection.BindingFlags GetP = System.Reflection.BindingFlags.GetProperty, SetP = System.Reflection.BindingFlags.SetProperty, Call = System.Reflection.BindingFlags.InvokeMethod;
+        static object New(string id)
+        {
+            Type t = Type.GetTypeFromProgID(id); if (t == null) throw new Exception("ve Windows chybi " + id);
+            return Activator.CreateInstance(t);
+        }
+
+        public static void Prepare(Dictionary<string, string> all, string pack, bool fx, bool head)
+        {
+            int my = Interlocked.Increment(ref turn);
+            var th = new Thread(delegate()
+            {
+                var phrases = new Dictionary<string, string>(all); var fresh = new Dictionary<string, short[]>();
+                try { fresh = VoicePack.Load(pack, phrases, fx, head); foreach (var id in fresh.Keys) phrases.Remove(id); } catch (Exception ex) { Program.Trace("balicek hlasu: " + ex.Message); }
+                lock (ready) { if (my != turn) return; ready.Clear(); foreach (var kv in fresh) ready[kv.Key] = Soft(kv.Value); }
+                bool rest = false; foreach (var kv in phrases) if (kv.Value != "") rest = true; if (!rest) { Program.Trace("hlas " + pack + ": pripraveno vet " + ready.Count); return; }
+                try
+                {
+                    object voice = New("SAPI.SpVoice"), token = null;
+                    foreach (var q in new[] { "Language=409;Gender=Female", "Language=409", "Language=809" })
+                    {
+                        object list = Do(voice, "GetVoices", Call, q, "");
+                        if (Convert.ToInt32(Do(list, "Count", GetP)) > 0) { token = Do(list, "Item", Call, 0); break; }
+                    }
+                    if (token != null) Do(voice, "Voice", SetP, token);
+                    Program.Trace("hlas: " + (token == null ? "anglicky neni, pouzivam vychozi" : Convert.ToString(Do(token, "GetDescription", Call, 0))));
+                    Do(voice, "Rate", SetP, 1);
+                    foreach (var kv in phrases)
+                    {
+                        if (kv.Value == "") continue;
+                        object fmt = New("SAPI.SpAudioFormat"), st = New("SAPI.SpMemoryStream");
+                        Do(fmt, "Type", SetP, 34); // 44,1 kHz, 16 bitu, mono
+                        Do(st, "Format", SetP, fmt); Do(voice, "AudioOutputStream", SetP, st);
+                        if (kv.Key == "pullup" && kv.Value == "Pull up. Pull up") Do(voice, "Speak", Call, "<volume level='60'>Pull up!</volume><volume level='100'><pitch middle='2'>Pull up!</pitch></volume>", 8); // 8 = XML, podruhe duraznejsi
+                        else Do(voice, "Speak", Call, kv.Value, 16); // 16 = cisty text
+                        var v = Clean((byte[])Do(st, "GetData", Call));
+                        if (head && v.Length > 0) v = VoicePack.Headset(v); if (fx && v.Length > 0) v = VoicePack.Ship(v); if (v.Length > 0) lock (ready) { if (my != turn) return; ready[kv.Key] = Soft(v); }
+                    }
+                    Program.Trace("hlas: pripraveno vet " + ready.Count);
+                }
+                catch (Exception ex) { Program.Trace("hlas nejde pouzit: " + (ex.InnerException ?? ex).Message); }
+            });
+            th.SetApartmentState(ApartmentState.STA); th.IsBackground = true; th.Start();
+        }
+
+        // plynuly zacatek a konec, at na kraji vety nic nelupne
+        public static short[] Soft(short[] v)
+        {
+            int a = Math.Min(130, v.Length / 4), b = Math.Min(1300, v.Length / 4); for (int i = 0; i < a; i++) v[i] = (short)(v[i] * i / a);
+            for (int i = 0; i < b; i++) { double u = i / (double)b; v[v.Length - 1 - i] = (short)(v[v.Length - 1 - i] * u * u * (3 - 2 * u)); } return v;
+        }
+        // orizne ticho na krajich a srovna hlasitost s tony
+        public static short[] Clean(byte[] pcm)
+        {
+            int n = pcm.Length / 2, a = 0, b = n - 1, peak = 1; var v = new int[n];
+            for (int i = 0; i < n; i++) { v[i] = BitConverter.ToInt16(pcm, i * 2); peak = Math.Max(peak, Math.Abs(v[i])); }
+            int cut = Math.Max(200, peak / 60);
+            while (a < n && Math.Abs(v[a]) < cut) a++;
+            while (b > a && Math.Abs(v[b]) < cut) b--;
+            if (a >= n) return new short[0];
+            var o = new short[b - a + 1]; for (int i = 0; i < o.Length; i++) o[i] = (short)(v[a + i] * 28000.0 / peak);
+            return o;
+        }
+    }
+
+    // Radar bez proudu, zatimco lod bezi. Pri skoku se nehlasi, az po nem.
+    class RadarGuard
+    {
+        public event Action Lost; DateTime? since; bool told;
+        public void Tick(bool? radar, bool? engines, bool jump, DateTime now)
+        {
+            if (radar == true || radar == null) { since = null; told = false; return; }
+            if (engines != true || jump) { since = null; return; }
+            if (since == null) since = now;
+            if (!told && (now - since.Value).TotalSeconds >= 2) { told = true; var h = Lost; if (h != null) h(); }
+        }
+    }
+
+    // Raketove varovani podle kontrolky MISL. Vyklad stavu (svitici = zamereni, blikajici cervena = raketa) hra oficialne nepopisuje.
+    class MissileGuard
+    {
+        public event Action Locked, Launched, Cleared;
+        bool inbound, armed = true; public bool Inbound { get { return inbound; } } DateTime lastInbound, lastAny;
+        public static int Level(int misl) { return misl == 5 ? 2 : misl == 3 || misl == 4 || misl == 6 ? 1 : 0; }
+        public void Tick(int misl, DateTime now)
+        {
+            int lv = Level(misl);
+            if (lv == 2)
+            {
+                lastInbound = now;
+                if (!inbound) { inbound = true; Fire(Launched); }
+            }
+            else if (inbound && (now - lastInbound).TotalMilliseconds >= 400) { inbound = false; Fire(Cleared); }
+            if (lv > 0)
+            {
+                lastAny = now;
+                if (armed) { armed = false; if (lv == 1) Fire(Locked); }
+            }
+            else if (!armed && (now - lastAny).TotalSeconds >= 2) armed = true; // kratke vypadky zamereni nehlasi znovu
+        }
+        static void Fire(Action a) { if (a != null) a(); }
+    }
+
+    // ---------- Tmavy vzhled ----------
+    static class Theme
+    {
+        public static readonly Color Back = Color.FromArgb(30, 31, 34), Field = Color.FromArgb(43, 45, 49), Border = Color.FromArgb(78, 81, 88), Text = Color.FromArgb(224, 226, 230),
+            Dim = Color.FromArgb(140, 144, 152), Good = Color.FromArgb(110, 205, 125), Bad = Color.FromArgb(245, 120, 115), Active = Color.FromArgb(35, 74, 48), Select = Color.FromArgb(52, 78, 120), Accent = Color.FromArgb(240, 190, 60);
+
+        public static void Apply(Form f)
+        {
+            f.BackColor = Back; f.ForeColor = Text; if (Program.Ico != null) f.Icon = Program.Ico;
+            f.HandleCreated += delegate { Title(f); };
+            Walk(f);
+        }
+        static void Title(Form f) { try { int on = 1; Native.DwmSetWindowAttribute(f.Handle, 20, ref on, 4); } catch { } }
+        static void Bars(Control c, string theme)
+        {
+            EventHandler h = delegate { try { Native.SetWindowTheme(c.Handle, theme, null); } catch { } };
+            if (c.IsHandleCreated) h(c, EventArgs.Empty);
+            c.HandleCreated += h;
+        }
+        static void Walk(Control parent)
+        {
+            foreach (Control c in parent.Controls)
+            {
+                var b = c as Button; var cb = c as ComboBox; var g = c as DataGridView;
+                if (b != null) Paint(b, false);
+                else if (cb != null) { cb.FlatStyle = FlatStyle.Flat; cb.BackColor = Field; cb.ForeColor = Text; Bars(cb, "DarkMode_CFD"); }
+                else if (c is TextBox) { c.BackColor = Field; c.ForeColor = Text; ((TextBox)c).BorderStyle = BorderStyle.FixedSingle; }
+                else if (c is ListBox) { c.BackColor = Field; c.ForeColor = Text; ((ListBox)c).BorderStyle = BorderStyle.None; Bars(c, "DarkMode_Explorer"); }
+                else if (g != null) Grid(g);
+                else Walk(c);
+            }
+        }
+        public static void Paint(Button b, bool accent)
+        {
+            b.UseVisualStyleBackColor = false; b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderColor = accent ? Accent : Border;
+            b.BackColor = accent ? Accent : Field; b.ForeColor = accent ? Color.Black : Text;
+        }
+        static void Grid(DataGridView g)
+        {
+            g.EnableHeadersVisualStyles = false; g.BackgroundColor = Back; g.GridColor = Color.FromArgb(56, 58, 64); g.BorderStyle = BorderStyle.None;
+            g.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+            var h = g.ColumnHeadersDefaultCellStyle; h.BackColor = h.SelectionBackColor = Color.FromArgb(54, 57, 63); h.ForeColor = h.SelectionForeColor = Text;
+            var d = g.DefaultCellStyle; d.BackColor = Back; d.ForeColor = Text; d.SelectionBackColor = Select; d.SelectionForeColor = Color.White;
+            foreach (Control c in g.Controls) if (c is ScrollBar) Bars(c, "DarkMode_Explorer");
+            g.EditingControlShowing += delegate(object o, DataGridViewEditingControlShowingEventArgs e)
+            {
+                e.CellStyle.BackColor = Field; e.CellStyle.ForeColor = Text;
+                var cb = e.Control as ComboBox; if (cb != null) { cb.FlatStyle = FlatStyle.Flat; cb.BackColor = Field; cb.ForeColor = Text; }
+            };
+        }
+    }
+
+    class KeyDialog : Form
+    {
+        public string Result = "";
+        public KeyDialog(string what)
+        {
+            Text = "Přiřadit klávesu"; ClientSize = new Size(400, 130);
+            FormBorderStyle = FormBorderStyle.FixedDialog; StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = MinimizeBox = false;
+            Controls.Add(new Label { Text = what + "\n\nStiskni klávesu nebo zkratku (třeba pravý Alt + R).\nOkno pak zmizí samo, křížkem ho zavřeš beze změny.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter });
+            Theme.Apply(this);
+        }
+        static bool Down(int vk) { return (Native.GetKeyState(vk) & 0x8000) != 0; }
+        protected override bool ProcessCmdKey(ref Message m, Keys k)
+        {
+            long l = m.LParam.ToInt64();
+            int code = (int)((l >> 16) & 0xFF) | (((l >> 24) & 1) != 0 ? 0x100 : 0);
+            if (code == 0x136) code = 0x36;
+            string name = KeyCombo.Name(code);
+            if (KeyCombo.IsModifier(code) || name == null) return true;
+            var parts = new List<string>();
+            bool ralt = Down(0xA5);
+            if (Down(0xA2) && !ralt) parts.Add("LCtrl"); // AltGr na ceske klavesnici pridava falesny levy Ctrl
+            if (Down(0xA3)) parts.Add("RCtrl");
+            if (Down(0xA4)) parts.Add("LAlt");
+            if (ralt) parts.Add("RAlt");
+            if (Down(0xA0)) parts.Add("LShift");
+            if (Down(0xA1)) parts.Add("RShift");
+            parts.Add(name);
+            Result = string.Join("+", parts.ToArray());
+            DialogResult = DialogResult.OK;
+            return true;
+        }
+    }
+
+    class PassDialog : Form
+    {
+        public string Result = "";
+        public PassDialog()
+        {
+            Text = "Heslo telemetrie ze hry"; ClientSize = new Size(440, 190);
+            FormBorderStyle = FormBorderStyle.FixedDialog; StartPosition = FormStartPosition.CenterParent; MaximizeBox = MinimizeBox = false;
+            var lb = new Label { Text = "Ve hře: Options → Comms, FOIP, VR & Head Tracking\n1.  Game Telemetry = Yes\n2.  Game Telemetry Actions = Yes\n3.  klikni na Game Telemetry Passphrase (zkopíruje se)\n\nPak ho sem vlož (Ctrl+V):" };
+            lb.SetBounds(14, 10, 410, 108);
+            var tb = new TextBox { UseSystemPasswordChar = true }; tb.SetBounds(14, 120, 410, 24);
+            var ok = new Button { Text = "Uložit" }; ok.SetBounds(324, 152, 100, 28);
+            ok.Click += delegate
+            {
+                string t = tb.Text.Trim(); bool good = t.Length > 0 && t.Length <= 128;
+                foreach (char c in t) if (c < 33 || c > 126) good = false;
+                if (!good) { MessageBox.Show(this, "Tohle nevypadá jako heslo ze hry (nesmí obsahovat mezery ani diakritiku)."); return; }
+                Result = t; DialogResult = DialogResult.OK;
+            };
+            Controls.AddRange(new Control[] { lb, tb, ok }); AcceptButton = ok;
+            Theme.Apply(this);
+        }
+    }
+
+    class MainForm : Form
+    {
+        readonly Settings cfg; readonly Engine engine; readonly Panel panel = new Panel(); readonly WinOutput win;
+        readonly Telemetry tele = new Telemetry(); readonly GearGuard guard = new GearGuard();
+        readonly Label lbPanel = new Label(), lbOut = new Label();
+        readonly RadioButton rbKey = new RadioButton(), rbJoy = new RadioButton();
+        readonly Button btPass = new Button(), btUpdate = new Button();
+        readonly CheckBox cbGame = new CheckBox(), cbSound = new CheckBox();
+        readonly Button btPause = new Button(); readonly LedView leds = new LedView();
+        readonly DataGridView grid = new DataGridView();
+        readonly ListBox log = new ListBox();
+        readonly System.Windows.Forms.Timer gearTimer = new System.Windows.Forms.Timer();
+        int ledNow = -1, tick; bool ready, filling; string view = Plan.Common; DateTime layoutTime; readonly ComboBox cbLayer = new ComboBox();
+
+        public MainForm()
+        {
+            cfg = Settings.Load(Settings.DefaultPath);
+            win = new WinOutput(tele);
+            engine = new Engine(win, cfg, delegate { return string.Equals(Native.ForegroundProcess(), cfg.Process, StringComparison.OrdinalIgnoreCase); }, guard);
+            av = new Avionics(cfg, tele, engine, guard, delegate { return missile.Inbound; }, Note);
+            av.Web.Command = delegate(string c, Dictionary<string, string> a) { Ui(delegate { WebCommand(c, a); }); };
+            av.Web.Act = WebAct;
+            LoadLayout();
+            BuildUi();
+            engine.LayerChanged += delegate(string l) { Ui(delegate { cbLayer.SelectedIndex = Array.IndexOf(Plan.Layers, l); }); };
+            engine.Failed += delegate { if (cfg.Sound) Sound.Refused(); };
+            tele.Status += delegate(string s, bool ok) { Ui(delegate { if (cfg.Mode == OutMode.Game) { lbOut.Text = s; lbOut.ForeColor = ok ? Theme.Good : Theme.Bad; } }); };
+            guard.Warn += delegate { Ui(delegate { AddLog("VAROVÁNÍ: podvozek neodpovídá poloze páky. Vrať páku zpátky a zkus to znovu."); }); Program.Trace("VAROVÁNÍ podvozek: páka " + (guard.Lever == true ? "dolů" : "nahoru") + ", hra hlásí " + tele.Gear + (cfg.Sound ? "" : " (zvuk vypnutý)")); if (cfg.Sound) Sound.Alarm(); fast.Start(); };
+            missile.Locked += delegate { if (!cfg.On("lock")) return; Note("ZAMĚŘENÍ: někdo tě zaměřuje raketou."); if (cfg.Sound) Sound.Locked(); if (cfg.On("lockled")) FlashLock(); };
+            radar.Lost += delegate { if (!cfg.On("radar")) return; Note("RADAR nemá proud. Přidej mu dílky v rozdělení energie."); if (cfg.Sound) Sound.Radar(); if (cfg.On("warnled")) FlashWarn(); }; av.Caution += FlashWarn;
+            Voice.On = cfg.Voice; Voice.Prepare(cfg.Say, cfg.VoiceName, cfg.Opt["shipfx"], cfg.Opt["headset"]); Sound.Wait = cfg.VoiceWait; Ducker.Percent = cfg.Duck; Ducker.Process = cfg.Process; Ducker.Recover(); SetUpTalk();
+            missile.Launched += delegate { if (!cfg.On("missile")) return; Note("RAKETA: letí na tebe raketa!"); if (cfg.Sound) Sound.Missile(); };
+            missile.Cleared += delegate { if (cfg.On("missile")) Note("Raketa už tě nesleduje."); Sound.Stop(); };
+            guard.Off = !cfg.On("gear");
+            engine.Log += delegate(string s) { Program.Trace(s); Ui(delegate { AddLog(s); }); };
+            panel.Connected += delegate(bool on)
+            {
+                engine.Reset();
+                Ui(delegate
+                {
+                    panelOn = on; Arrange();
+                    guard.Lever = null; ledNow = -1;
+                    AddLog(on ? "Panel připojen." : "Panel odpojen.");
+                });
+            };
+            panel.StateChanged += delegate(int s) { if (swWas >= 0 && s != swWas && cfg.Sound && cfg.Opt["cockpit"]) Sound.Click(); swWas = s; engine.State(s); Ui(delegate { ShowState(s); }); };
+            gearTimer.Interval = 100; fast.Interval = 15; fast.Tick += delegate { UpdateGear(); if (Sound.LockLight((DateTime.UtcNow - lockAt).TotalMilliseconds) == null && Callouts.WarnLight((DateTime.UtcNow - warnAt).TotalMilliseconds) == null && !guard.Warned && demo != "warn") fast.Stop(); };
+            gearTimer.Tick += delegate { UpdateMissile(); UpdateGear(); if (++tick % 10 == 0) CheckLayout(); };
+            Load += delegate { ready = true; ApplyMode(); tele.Start(); panel.Start(); Joys.Watch(); if (Path.DirectorySeparatorChar == '\\') talk.Start(); gearTimer.Start(); if (cfg.Opt["web"]) SetWeb(true); if (cfg.Opt["update"]) LookForUpdate(); };
+            FormClosing += delegate { SaveCfg(); engine.ReleaseHeld(); engine.Flush(); gearTimer.Stop(); fast.Stop(); av.Web.Stop(); talk.On = false; Ducker.Finish(); Sound.Stop(); tele.Configure(null); panel.Leds(0); };
+        }
+
+        void Ui(MethodInvoker a) { try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); } catch (InvalidOperationException) { } }
+        void AddLog(string s)
+        {
+            log.Items.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + s);
+            while (log.Items.Count > 200) log.Items.RemoveAt(200);
+        }
+        Section secPanel, secLog; bool panelOn; readonly Label lbJoy = new Label(); readonly Button btShow = new Button();
+        // cast okna pro panel se ukaze, jen kdyz je panel pripojeny nebo si ji nekdo vyzada
+        bool PanelUi { get { return panelOn || cfg.Opt["panelui"]; } }
+        void Arrange()
+        {
+            SuspendLayout(); bool p = PanelUi;
+            lbPanel.Text = panelOn ? "● Switch Panel připojen" : "○ Bez Switch Panelu"; lbPanel.ForeColor = panelOn ? Theme.Good : Theme.Dim;
+            btShow.Visible = !panelOn; btShow.Text = p ? "Skrýt nastavení panelu" : "Zobrazit i bez panelu"; leds.Visible = p; secPanel.Visible = p;
+            bool fill = p && secPanel.Open; int h = secLog.Open ? 130 + Section.Head : Section.Head;
+            secPanel.Dock = fill ? DockStyle.Fill : DockStyle.Top; secLog.Dock = fill ? DockStyle.Bottom : secLog.Open ? DockStyle.Fill : DockStyle.Top;
+            if (!fill) secPanel.Height = Section.Head; if (secLog.Dock != DockStyle.Fill) secLog.Height = h;
+            Controls.SetChildIndex(fill ? secPanel : secLog, 0); Controls.SetChildIndex(fill ? secLog : secPanel, 1); ResumeLayout(true);
+        }
+        void ShowJoys()
+        {
+            var n = new List<string>(); foreach (var j in Joys.Now) n.Add(j.Name); lbJoy.Text = n.Count == 0 ? "" : (n.Count == 1 ? "Joystick: " : "Joysticky: ") + string.Join(", ", n.ToArray());
+        }
+        // povely z druhe obrazovky, vzdy jen jako odpoved na klepnuti
+        string WebAct(string path, Dictionary<string, string> a)
+        {
+            if (!cfg.On("webpips")) return "Ovládání z druhé obrazovky je vypnuté (Vybrat hlášení).";
+            string t, d; a.TryGetValue("t", out t); a.TryGetValue("d", out d);
+            if (cfg.Mode == OutMode.Game && !av.Now.Ship) return "Nejsi v lodi.";
+            if (path == "/power")
+            {
+                if (t == "all") { if (cfg.Mode != OutMode.Game) return "Zapínání jde jen při přímém spojení se hrou."; if (engine.Paused) return "Program je pozastavený."; string ea = tele.Trigger("v_power_toggle", 0); Program.Trace("tablet: napajeni lodi" + (ea == null ? "" : " – " + ea)); return ea ?? ""; }
+                string st = t == "engine" ? "engines" : t; if (st != "weapons" && st != "engines" && st != "shields") return "Neznámý povel.";
+                if (cfg.Mode != OutMode.Game) return "Zapínání jde jen při přímém spojení se hrou.";
+                if (engine.Paused) return "Program je pozastavený.";
+                bool? on = tele.State(st); string g = st == "engines" ? "thrusters" : st; string e = tele.Trigger(on == null ? "v_power_toggle_" + g : "v_power_set_" + g + (on.Value ? "_off" : "_on"), 0);
+                Program.Trace("tablet: " + g + (on == null ? " prepnout" : on.Value ? " vypnout" : " zapnout") + (e == null ? "" : " – " + e)); return e ?? "";
+            }
+            if (path == "/sw")
+            {
+                if (Array.IndexOf(Avionics.Switches, t) < 0) return "Neznámý povel."; if (cfg.Mode != OutMode.Game) return "Jde jen při přímém spojení se hrou."; if (engine.Paused) return "Program je pozastavený.";
+                bool? sn = tele.State(t); if (sn == null) return "Hra stav téhle funkce neposílá."; engine.Do(GameAction.All.Find(x => x.State == t && x.Desired == !sn.Value), "Tablet"); return "";
+            }
+            string act = path == "/mfd" ? Pips.MfdAction(t) : Pips.Action(t, d); if (act == null) return "Neznámý povel.";
+            string key = Pips.Key(act, GameClient()); var c = GameKeys.ToCombo(key); if (c == null) return path == "/mfd" ? "Ve hře na to není klávesa. Na PC: Palubní systémy → Klávesy pro MFD." : "Tahle funkce nemá ve hře klávesu. Nastav ji v Klávesy ve hře.";
+            string err = engine.Tap(c, d == "max" || d == "min" ? 450 : 90); Program.Trace("tablet: " + act + " = " + key + (err == "" ? "" : " – " + err)); return err;
+        }
+        // hlasove povely: posloucha se jen pri drzenem tlacitku, jedna veta = jedna akce
+        readonly Commands cmds = new Commands(Path.Combine(Path.GetDirectoryName(Settings.DefaultPath), "povely.txt")); readonly Talk talk = new Talk(); VoiceForm voiceForm; int sample;
+        void SetUpTalk()
+        {
+            talk.Bind = cfg.TalkKey; talk.Device = cfg.MicName; talk.On = cfg.Opt["voicecmd"]; Sound.Quiet = delegate { return talk.Listening; };
+            talk.State += delegate(bool on) { Ui(delegate { if (on) { lbJoy.Text = "● Poslouchám…"; lbJoy.ForeColor = Theme.Accent; } else { lbJoy.ForeColor = Theme.Dim; ShowJoys(); } }); };
+            talk.Trouble += delegate(string t) { Ui(delegate { if (voiceForm != null) voiceForm.Trouble(t); else { AddLog("Hlas: " + t); if (cfg.Sound) Sound.Refused(); } }); };
+            talk.Heard += delegate(float[][] p) { Ui(delegate { if (voiceForm != null) voiceForm.Hear(p); else Obey(p); }); };
+        }
+        void Obey(float[][] p)
+        {
+            string why; var c = cmds.Match(p, out why); if (c == null) { Note("Hlas: " + why); if (cfg.Sound) Sound.Refused(); return; }
+            string label = "Hlas „" + c.Name + "“"; Program.Trace(label + " " + why);
+            if (c.Action.StartsWith("api:")) { var a = GameAction.Find(c.Action.Substring(4)); if (a != null) engine.Do(a, label); return; }
+            var k = Commands.Key(c.Action); if (k == null) return; string key = Pips.Key(k, GameClient()); var co = GameKeys.ToCombo(key);
+            string err = co == null ? "ve hře na to není klávesa, doplň ji v Hlas a povely" : engine.Tap(co, k.Label.Contains("(Hold)") ? 600 : 90); if (err != "" && cfg.Sound) Sound.Refused();
+            Note(label + " → " + k.Label + (err == "" ? "" : " – NEPROVEDENO: " + err));
+        }
+        string client; bool clientDone; string GameClient() { if (!clientDone || client == null && cfg.GameDir != "") { client = GameKeys.Find(cfg.GameDir); clientDone = true; } return client; }
+        void SaveCfg() { try { cfg.Save(Settings.DefaultPath); } catch (Exception ex) { AddLog("Nastavení se neuložilo: " + ex.Message); } }
+
+        void BuildUi()
+        {
+            Text = Program.Title;
+            Font = new Font("Segoe UI", 9f); ClientSize = new Size(860, 790); MinimumSize = new Size(720, 420);
+            StartPosition = FormStartPosition.CenterScreen;
+            var bar = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = 62 };
+            Section conn = new Section("Spojení se hrou", 72), snd = new Section("Zvuk a hlášení", 40), tools = new Section("Nástroje", 42);
+            secPanel = new Section("Switch Panel", 400); secLog = new Section("Výpis", 130);
+            var top = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = 74 };
+            var btAv = new Button { Text = "Palubní systémy…" }; btAv.SetBounds(290, 6, 130, 28); btAv.Click += delegate { using (var f = new AvionicsForm(av, cfg, SaveCfg, SetWeb, GameClient)) f.ShowDialog(this); };
+            var btKeys = new Button { Text = "Klávesy ve hře…" }; btKeys.SetBounds(12, 6, 130, 28); btKeys.Click += delegate { using (var f = new KeysForm(cfg, SaveCfg)) f.ShowDialog(this); };
+            var btWeb = new Button { Text = "Druhá obrazovka" }; btWeb.SetBounds(150, 6, 132, 28); btWeb.Click += delegate { SetWeb(true); if (av.Web.Listening > 0) try { Process.Start(new ProcessStartInfo(av.Web.Url(false)) { UseShellExecute = true }); } catch (System.ComponentModel.Win32Exception) { } };
+            new ToolTip().SetToolTip(btWeb, "Otevře stránku v prohlížeči. Adresu pro tablet najdeš v Palubních systémech.");
+            var btCk = new Button { Text = "Checklist ▶" }; btCk.SetBounds(428, 6, 104, 28); btCk.Click += delegate { if (av.Check.Active) av.Check.Stop(); else av.Check.Start(DateTime.UtcNow); };
+            var lbCk = new Label { ForeColor = Theme.Dim, AutoEllipsis = true }; lbCk.SetBounds(542, 12, 306, 20); av.Check.Changed += delegate { btCk.Text = av.Check.Active ? "Checklist ■" : "Checklist ▶"; lbCk.Text = av.Check.Text; };
+            var btFn = new Button { Text = "Vybrat hlášení…" }; btFn.SetBounds(560, 5, 130, 28); btFn.Click += delegate { ShowFeatures(); };
+            var btVo = new Button { Text = "Hlas a povely…" }; btVo.SetBounds(698, 5, 130, 28); btVo.Click += delegate { using (voiceForm = new VoiceForm(cfg, cmds, talk, SaveCfg, delegate { Voice.Prepare(cfg.Say, cfg.VoiceName, cfg.Opt["shipfx"], cfg.Opt["headset"]); }, delegate { TestVoice(new[] { "qready", "toolow", "shields" }[sample++ % 3]); }, GameClient)) voiceForm.ShowDialog(this); voiceForm = null; };
+            cbDemo.DropDownStyle = ComboBoxStyle.DropDownList; cbDemo.SetBounds(250, 6, 180, 24); for (int i = 1; i < LedDemo.Items.Length; i += 2) cbDemo.Items.Add(LedDemo.Items[i]); cbDemo.SelectedIndex = 0; cbDemo.SelectedIndexChanged += delegate { StartDemo(); };
+            var lbLayer = new Label { Text = "Funkce pro polohu knoflíku:" }; lbLayer.SetBounds(12, 44, 170, 20);
+            cbLayer.DropDownStyle = ComboBoxStyle.DropDownList; cbLayer.SetBounds(190, 40, 240, 24); cbLayer.Items.AddRange(Plan.LayerTitles); cbLayer.SelectedIndex = 0;
+            var lbHint = new Label { Text = "Šedé = ze společného", ForeColor = Theme.Dim }; lbHint.SetBounds(440, 44, 168, 20);
+            cbLayer.SelectedIndexChanged += delegate { view = Plan.Layers[cbLayer.SelectedIndex]; ShowActions(); };
+            lbPanel.SetBounds(400, 10, 170, 20); lbPanel.Text = "○ Bez Switch Panelu"; lbPanel.ForeColor = Theme.Dim; lbJoy.SetBounds(12, 34, 500, 20); lbJoy.ForeColor = Theme.Dim; lbJoy.AutoEllipsis = true;
+            btShow.SetBounds(572, 5, 156, 26); btShow.Click += delegate { cfg.Opt["panelui"] = !cfg.Opt["panelui"]; SaveCfg(); Arrange(); };
+            lbOut.SetBounds(12, 10, 380, 20);
+            leds.SetBounds(736, 8, 112, 36); new ToolTip().SetToolTip(leds, "Kontrolky na panelu: levá, příďová, pravá");
+            rbKey.Text = "Klávesnice (záloha)"; rbKey.SetBounds(400, 8, 150, 24); rbKey.Checked = cfg.Mode == OutMode.Keyboard;
+            rbJoy.Text = "Přímé spojení se hrou"; rbJoy.SetBounds(12, 8, 170, 24); rbJoy.Checked = cfg.Mode == OutMode.Game;
+            btPass.Text = "Vložit heslo ze hry"; btPass.SetBounds(190, 6, 160, 28);
+            cbSound.Text = "Zvukové varování"; cbSound.SetBounds(12, 8, 140, 24); cbSound.Checked = cfg.Sound;
+            cbGame.Text = "Klávesy posílat jen do Star Citizenu"; cbGame.SetBounds(560, 8, 280, 24); cbGame.Checked = cfg.OnlyInGame;
+            var btSound = new Button { Text = "Vyzkoušet zvuk" }; btSound.SetBounds(300, 5, 84, 28); btSound.Text = "Přehrát ▾";
+            var tbVol = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, SmallChange = 5, LargeChange = 10, Value = cfg.Volume }; tbVol.SetBounds(156, 8, 100, 24);
+            var lbVol = new Label { Text = cfg.Volume + " %" }; lbVol.SetBounds(258, 11, 40, 20);
+            Sound.Volume = cfg.Volume;
+            tbVol.ValueChanged += delegate { cfg.Volume = Sound.Volume = tbVol.Value; lbVol.Text = tbVol.Value + " %"; };
+            tbVol.MouseUp += delegate { SaveCfg(); Sound.Refused(); };
+            tbVol.KeyUp += delegate { SaveCfg(); };
+var mn = new ContextMenuStrip();
+            mn.Items.Add("Podvozek nesouhlasí s pákou", null, delegate { Sound.Alarm(); cbDemo.SelectedIndex = 0; cbDemo.SelectedIndex = Array.IndexOf(LedDemo.Items, "warn") / 2; });
+            mn.Items.Add("Hra povel odmítla", null, delegate { Sound.Refused(); });
+            mn.Items.Add("Radar bez proudu", null, delegate { Sound.Radar(); FlashWarn(); });
+            mn.Items.Add("Zaměření (lock)", null, delegate { Sound.Locked(); FlashLock(); });
+            mn.Items.Add("Raketa (3 s)", null, delegate
+            {
+                Sound.Missile(); missileDemo = DateTime.UtcNow.AddSeconds(3);
+                var t = new System.Windows.Forms.Timer { Interval = 3000 }; t.Tick += delegate { t.Dispose(); Sound.Stop(); }; t.Start();
+            });
+            mn.Items.Add(new ToolStripSeparator()); ToolStripMenuItem sub = null;
+            foreach (var x in Features.Spoken())
+            {
+                if (sub == null || sub.Text != "Hlas: " + x[0]) { sub = new ToolStripMenuItem("Hlas: " + x[0]); mn.Items.Add(sub); }
+                string id = x[2], say = cfg.Say[id];
+                sub.DropDownItems.Add((x[1] == "" ? "" : x[1] + ": ") + (say == "" ? "(jen pípnutí)" : say), null, delegate { TestVoice(id); });
+            }
+            btSound.Click += delegate { mn.Show(btSound, new Point(0, btSound.Height)); };
+            btPause.Text = "Pozastavit"; btPause.SetBounds(12, 40, 110, 28);
+            var btTest = new Button { Text = "Vyzkoušet řádek za 3 s" }; btTest.SetBounds(446, 5, 160, 28);
+            var btClear = new Button { Text = "Smazat klávesu" }; btClear.SetBounds(614, 5, 120, 28);
+            var btDef = new Button { Text = "Výchozí" }; btDef.SetBounds(742, 5, 90, 28);
+            var btAdmin = new Button { Text = "Spustit jako správce" }; btAdmin.SetBounds(130, 40, 160, 28);
+            btAdmin.Visible = !IsAdmin();
+            bar.Controls.AddRange(new Control[] { lbOut, lbPanel, btShow, lbJoy, leds, btUpdate });
+            conn.Body.Controls.AddRange(new Control[] { rbJoy, btPass, rbKey, cbGame, btPause, btAdmin });
+            tools.Body.Controls.AddRange(new Control[] { btKeys, btWeb, btAv, btCk, lbCk });
+            top.Controls.AddRange(new Control[] { cbDemo, btTest, btClear, btDef, lbLayer, cbLayer, lbHint });
+
+            var lbLed = new Label { Text = "Jas kontrolek:" }; lbLed.SetBounds(12, 10, 88, 20);
+            var cbLed = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; cbLed.SetBounds(102, 6, 130, 24);
+            cbLed.Items.AddRange(new object[] { "Plný", "Tlumený", "Nejslabší", "Vypnuto" }); cbLed.SelectedIndex = cfg.Leds; panel.Level = cfg.Leds;
+            cbLed.SelectedIndexChanged += delegate { cfg.Leds = panel.Level = cbLed.SelectedIndex; ledNow = -1; SaveCfg(); };
+            panel.Note += delegate(string t) { Program.Trace(t); Ui(delegate { AddLog(t); }); };
+            btUpdate.Text = "Nová verze – restartovat program"; btUpdate.SetBounds(520, 32, 210, 28); btUpdate.Visible = false;
+            btUpdate.Click += delegate { if (File.Exists(NewExe) || fresh == null) Update2(); else Fetch(); };
+            var cbVoice = new CheckBox { Text = "Hlasová upozornění", Checked = cfg.Voice }; cbVoice.SetBounds(400, 8, 150, 24);
+            cbVoice.CheckedChanged += delegate { cfg.Voice = Voice.On = cbVoice.Checked; SaveCfg(); };
+            snd.Body.Controls.AddRange(new Control[] { cbSound, tbVol, lbVol, btSound, cbVoice, btFn, btVo }); top.Controls.AddRange(new Control[] { lbLed, cbLed });
+
+            grid.Dock = DockStyle.Fill; grid.AllowUserToAddRows = false; grid.AllowUserToDeleteRows = false; grid.AllowUserToResizeRows = false;
+            grid.RowHeadersVisible = false; grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect; grid.MultiSelect = false;
+            grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill; grid.EditMode = DataGridViewEditMode.EditOnEnter;
+            string[] heads = { "Prvek", "Poloha", "Klávesa (dvojklik = změnit)" };
+            foreach (var t in heads) grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = t, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
+            var combo = new DataGridViewComboBoxColumn { HeaderText = "Funkce ve hře (klikni = změnit)", FillWeight = 170, DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing, FlatStyle = FlatStyle.Flat };
+            combo.Items.Add("–"); combo.Items.Add("(jako společné)");
+            foreach (var a in GameAction.All) combo.Items.Add(a.Title);
+            grid.Columns.Add(combo);
+            grid.DataError += delegate(object o, DataGridViewDataErrorEventArgs e) { e.ThrowException = false; };
+            grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Držet", FillWeight = 40, FlatStyle = FlatStyle.Flat });
+            FillGrid();
+
+            log.Dock = DockStyle.Fill; log.IntegralHeight = false; secLog.Body.Controls.Add(log); secPanel.Body.Controls.Add(grid); secPanel.Body.Controls.Add(top);
+            Controls.Add(secPanel); Controls.Add(secLog); Controls.Add(tools); Controls.Add(snd); Controls.Add(conn); Controls.Add(bar);
+            var foot = new Label { Dock = DockStyle.Bottom, Height = 22, Text = "verze " + Updater.Mine.ToString(2) + "   ·   vytvořil M3CT0S", TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 10, 0) }; Controls.Add(foot);
+            Theme.Apply(this); Theme.Paint(btUpdate, true); lbJoy.ForeColor = foot.ForeColor = Theme.Dim;
+            string[] ids = { "ui.conn", "ui.sound", "ui.tools", "ui.panel", "ui.log" }; var secs = new[] { conn, snd, tools, secPanel, secLog };
+            for (int i = 0; i < ids.Length; i++) { string id = ids[i]; var se = secs[i]; se.Open = cfg.Opt[id]; se.Style(); se.Toggled += delegate { cfg.Opt[id] = se.Open; SaveCfg(); Arrange(); }; }
+            mn.Opening += delegate { mn.Items[0].Visible = PanelUi; };
+            Joys.Changed += delegate { Ui(ShowJoys); }; Arrange(); ShowJoys();
+
+            rbKey.CheckedChanged += delegate { ApplyMode(); };
+            cbSound.CheckedChanged += delegate { cfg.Sound = cbSound.Checked; if (!cfg.Sound) Sound.Stop(); SaveCfg(); };
+            btPass.Click += delegate
+            {
+                using (var d = new PassDialog())
+                    if (d.ShowDialog(this) == DialogResult.OK) { cfg.Pass = d.Result; ApplyMode(); }
+            };
+            cbGame.CheckedChanged += delegate { cfg.OnlyInGame = cbGame.Checked; SaveCfg(); };
+            btPause.Click += delegate
+            {
+                engine.Paused = !engine.Paused; engine.ReleaseHeld();
+                btPause.Text = engine.Paused ? "Pokračovat" : "Pozastavit";
+                Theme.Paint(btPause, engine.Paused);
+            };
+            btTest.Click += delegate
+            {
+                var r = Current(); if (r == null) return;
+                AddLog("Za 3 s pošlu: " + r.Control + " " + r.Position + ". Přepni se do hry.");
+                var t = new System.Windows.Forms.Timer { Interval = 3000 };
+                t.Tick += delegate { t.Dispose(); engine.Test(r); };
+                t.Start();
+            };
+            btClear.Click += delegate { var r = Current(); if (r != null) { r.Keys = ""; grid.CurrentRow.Cells[2].Value = ""; SaveCfg(); } };
+            btDef.Click += delegate
+            {
+                if (MessageBox.Show(this, "Vrátit všechna přiřazení na výchozí?", Program.Title, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                engine.ReleaseHeld(); engine.Flush();
+                cfg.Rows = Map.Defaults(); cfg.Layout = Plan.Parse(Plan.Default); FillGrid(); SaveCfg(); SaveLayout();
+            };
+            btAdmin.Click += delegate
+            {
+                try { Program.ReleaseSingle(); Process.Start(new ProcessStartInfo(Application.ExecutablePath) { Verb = "runas", UseShellExecute = true }); Close(); }
+                catch { Program.TakeSingle(); } // uzivatel zrusil dotaz Windows
+            };
+            grid.CellDoubleClick += delegate(object o, DataGridViewCellEventArgs e)
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex > 2) return;
+                var r = (Row)grid.Rows[e.RowIndex].Tag;
+                using (var d = new KeyDialog(r.Control + " – " + r.Position))
+                    if (d.ShowDialog(this) == DialogResult.OK) { r.Keys = d.Result; grid.Rows[e.RowIndex].Cells[2].Value = d.Result; SaveCfg(); }
+            };
+            grid.CurrentCellDirtyStateChanged += delegate { if (!(grid.CurrentCell is DataGridViewTextBoxCell) && grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
+            grid.CellValueChanged += delegate(object o, DataGridViewCellEventArgs e)
+            {
+                if (!ready || filling || e.RowIndex < 0) return;
+                var gr = grid.Rows[e.RowIndex]; var r = (Row)gr.Tag;
+                if (r == null) return;
+                if (e.ColumnIndex == 3)
+                {
+                    string t = Convert.ToString(gr.Cells[3].Value);
+                    var a = GameAction.All.Find(x => x.Title == t);
+                    cfg.Layout.Set(view, r.Id, t == "(jako společné)" ? null : a == null ? "-" : a.Name);
+                    SaveLayout(); Ui(ShowActions); return;
+                }
+                else if (e.ColumnIndex == 4) { r.Hold = (bool)gr.Cells[4].Value; engine.ReleaseHeld(); }
+                else return;
+                SaveCfg();
+            };
+        }
+
+        Row Current() { return grid.CurrentRow == null ? null : (Row)grid.CurrentRow.Tag; }
+        void FillGrid()
+        {
+            grid.Rows.Clear();
+            foreach (var r in cfg.Rows) { int i = grid.Rows.Add(r.Control, r.Position, r.Keys, "–", r.Hold); grid.Rows[i].Tag = r; }
+            ShowActions();
+        }
+
+        void ShowActions()
+        {
+            filling = true;
+            foreach (DataGridViewRow gr in grid.Rows)
+            {
+                var r = (Row)gr.Tag; if (r == null) continue;
+                var a = GameAction.Find(cfg.Layout.Get(view, r.Id));
+                gr.Cells[3].Value = a == null ? "–" : a.Title;
+                gr.Cells[3].Style.ForeColor = view != Plan.Common && cfg.Layout.Own(view, r.Id) == null ? Theme.Dim : Theme.Text;
+            }
+            filling = false;
+        }
+        void SaveLayout()
+        {
+            try { File.WriteAllText(Plan.FilePath, cfg.Layout.ToString(), Encoding.UTF8); layoutTime = File.GetLastWriteTimeUtc(Plan.FilePath); }
+            catch (Exception ex) { AddLog("Rozložení se neuložilo: " + ex.Message); }
+        }
+        void LoadLayout()
+        {
+            try
+            {
+                if (!File.Exists(Plan.FilePath)) { SaveLayout(); return; }
+                var t = File.GetLastWriteTimeUtc(Plan.FilePath);
+                var l = Plan.Parse(File.ReadAllText(Plan.FilePath, Encoding.UTF8));
+                cfg.Layout = l; layoutTime = t;
+                foreach (var e in l.Errors) AddLog("rozlozeni.ini, " + e);
+            }
+            catch (IOException) { } // soubor se prave zapisuje, zkusi se za sekundu znovu
+        }
+        // Novy program lze polozit vedle jako PanelBridge.new.exe, vymeni se az po kliknuti
+        static string NewExe { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "McFlightBuddy.new.exe"); } }
+        void Update2()
+        {
+            string me = Application.ExecutablePath, old = me + ".old";
+            try
+            {
+                if (File.Exists(old)) File.Delete(old);
+                File.Move(me, old);
+                try { File.Move(NewExe, me); } catch { File.Move(old, me); throw; }
+                Program.ReleaseSingle();
+                Process.Start(new ProcessStartInfo(me) { UseShellExecute = true });
+                Close();
+            }
+            catch (Exception ex) { AddLog("Aktualizace se nepovedla: " + ex.Message); }
+        }
+        // Jednou za spusteni a pak po 6 hodinach se zepta na GitHubu, jestli neni novejsi verze. Stahuje se az po kliknuti.
+        volatile Release fresh;
+        void LookForUpdate()
+        {
+            new Thread(delegate()
+            {
+                while (!IsDisposed)
+                {
+                    try
+                    {
+                        var r = Updater.Check();
+                        if (r != null && (fresh == null || fresh.Version != r.Version)) { fresh = r; Ui(delegate { AddLog("Je nová verze " + r.Version + (r.News == "" ? "." : ": " + r.News)); }); }
+                    }
+                    catch (Exception ex) { Program.Trace("aktualizace: " + ex.Message); } // bez internetu se nic nedeje
+                    Thread.Sleep(6 * 3600 * 1000);
+                }
+            }) { IsBackground = true }.Start();
+        }
+        void Fetch()
+        {
+            var r = fresh; btUpdate.Enabled = false; btUpdate.Text = "Stahuji verzi " + r.Version + "…";
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string err = null;
+                try { Updater.Download(r, NewExe); } catch (Exception ex) { err = ex.Message; }
+                Ui(delegate { btUpdate.Enabled = true; if (err == null) Update2(); else AddLog("Aktualizace se nepovedla: " + err); });
+            });
+        }
+        void CheckLayout()
+        {
+            bool local = File.Exists(NewExe); btUpdate.Visible = local || fresh != null;
+            if (btUpdate.Enabled) btUpdate.Text = local || fresh == null ? "Nová verze – restartovat program" : "Stáhnout verzi " + fresh.Version;
+            if (grid.IsCurrentCellInEditMode && grid.CurrentCell is DataGridViewComboBoxCell && grid.IsCurrentCellDirty) return;
+            if (!File.Exists(Plan.FilePath) || File.GetLastWriteTimeUtc(Plan.FilePath) == layoutTime) return;
+            var before = layoutTime; LoadLayout();
+            if (layoutTime != before) { ShowActions(); AddLog("Načteno nové rozložení ze souboru."); }
+        }
+
+        void ApplyMode()
+        {
+            if (!ready) return;
+            engine.ReleaseHeld(); engine.Flush();
+            cfg.Mode = rbJoy.Checked ? OutMode.Game : OutMode.Keyboard;
+            cbGame.Enabled = rbKey.Checked; btPass.Enabled = cbSound.Enabled = rbJoy.Checked;
+            btPass.Text = cfg.Pass == "" ? "Vložit heslo ze hry" : "Změnit heslo ze hry";
+            if (cfg.Mode == OutMode.Game) tele.Configure(cfg.Pass);
+            else { tele.Configure(null); lbOut.Text = "Výstup: klávesnice"; lbOut.ForeColor = Theme.Good; }
+            SaveCfg();
+        }
+
+        void ShowState(int s)
+        {
+            foreach (DataGridViewRow gr in grid.Rows)
+                gr.DefaultCellStyle.BackColor = ((Row)gr.Tag).IsActive(s) ? Theme.Active : Theme.Back;
+            guard.LeverMoved(((s >> 19) & 1) == 1 ? true : ((s >> 18) & 1) == 1 ? (bool?)false : guard.Lever, DateTime.UtcNow);
+        }
+
+        readonly MissileGuard missile = new MissileGuard(); int mislNow = -1, radrNow = -1; bool? sensNow; DateTime missileDemo; readonly RadarGuard radar = new RadarGuard();
+        readonly Avionics av; int swWas = -1;
+        // z druhe obrazovky lze ovladat jen checklist a casovace, nikdy hru
+        void WebCommand(string c, Dictionary<string, string> a)
+        {
+            string x, m; int id;
+            if (c == "/checklist") { if (a.TryGetValue("on", out x) && x == "1") av.Check.Start(DateTime.UtcNow); else av.Check.Stop(); }
+            else if (c == "/timer") { a.TryGetValue("n", out x); a.TryGetValue("m", out m); int min = Timers.Minutes(m); if (min > 0) av.Refinery.Add(x, min, DateTime.UtcNow); }
+            else if (c == "/timerdel" && a.TryGetValue("id", out x) && int.TryParse(x, out id)) av.Refinery.Remove(id);
+        }
+        void SetWeb(bool on)
+        {
+            cfg.Opt["web"] = on; SaveCfg();
+            if (!on) { av.Web.Stop(); av.Web.Listening = 0; return; }
+            ThreadPool.QueueUserWorkItem(delegate { try { Pips.Key("v_engineering_assignment_reset", GameClient()); } catch (Exception ex) { Program.Trace("klavesy hry: " + ex.Message); } }); // at prvni klepnuti neceka
+            try { av.Web.Start(cfg.Opt["weblan"], WebScreen.Port); }
+            catch (SocketException) { try { av.Web.Start(cfg.Opt["weblan"], 0); } catch (SocketException ex) { av.Web.Listening = 0; Note("Druhá obrazovka nejde spustit: " + ex.Message); } }
+        }
+        void Note(string t) { Program.Trace(t); AddLog(t); }
+        void UpdateMissile()
+        {
+            int m = cfg.Mode == OutMode.Game ? tele.Lamp(10) : 0;
+            if (m != mislNow) { Program.Trace("kontrolka MISL: " + mislNow + " -> " + m); mislNow = m; }
+            missile.Tick(m, DateTime.UtcNow);
+            if (tick % 2 == 0) av.Tick(DateTime.UtcNow);
+            bool on = cfg.Mode == OutMode.Game; bool? se = on ? tele.State("sensors") : null; int rl = on ? tele.Lamp(7) : 0;
+            if (se != sensNow || rl != radrNow) { Program.Trace("radar: proud " + (se == null ? "?" : se.Value ? "ano" : "ne") + ", kontrolka RADR " + rl); sensNow = se; radrNow = rl; }
+            radar.Tick(se, on ? tele.State("engines") : null, on && tele.State("jump") == true, DateTime.UtcNow);
+        }
+
+        readonly System.Windows.Forms.Timer fast = new System.Windows.Forms.Timer(); DateTime lockAt = DateTime.MinValue, warnAt = DateTime.MinValue, demoAt; string demo = ""; readonly ComboBox cbDemo = new ComboBox();
+        FeaturesForm features; // zustava otevrene vedle hlavniho okna
+        void ShowFeatures()
+        {
+            if (features != null && !features.IsDisposed) { features.Activate(); return; }
+            features = new FeaturesForm(cfg, PanelUi, delegate { guard.Off = !cfg.On("gear"); if (missile.Inbound && !cfg.On("missile")) Sound.Stop(); SaveCfg(); }); features.Show(this);
+        }
+        void TestVoice(string id)
+        {
+            if (!cfg.Voice) AddLog("Hlas neuslyšíš, máš vypnutá Hlasová upozornění (vpravo nahoře).");
+            if (cfg.Volume == 0) AddLog("Hlasitost je na nule.");
+            if (!missile.Inbound) Sound.Stop();
+            Sound.Test(id); if (Callouts.IsWarning(id)) FlashWarn();
+        }
+        void FlashLock() { lockAt = DateTime.UtcNow; fast.Start(); }
+        void FlashWarn() { warnAt = DateTime.UtcNow; fast.Start(); }
+        void StartDemo()
+        {
+            demo = LedDemo.Items[cbDemo.SelectedIndex * 2]; demoAt = DateTime.UtcNow;
+            if (demo == "lock") FlashLock(); if (demo == "caution") FlashWarn(); if (demo == "warn") fast.Start();
+            if (demo != "" && cfg.Leds == 3) AddLog("Kontrolky máš vypnuté, zkoušku neuvidíš. Změň Jas kontrolek.");
+        }
+        void UpdateGear()
+        {
+            byte led;
+            if (cfg.Mode == OutMode.Game && !engine.Paused) led = guard.Tick(tele.Gear, DateTime.UtcNow);
+            else led = (byte)(guard.Lever == true ? 7 : 0); // bez spojeni se hrou kontrolky ukazuji jen polohu paky
+            byte? jump = led == 0 && !guard.Warned && !engine.Paused ? av.Leds(DateTime.UtcNow) : null; if (jump != null) led = jump.Value;
+            // v boji prednost pred skokem; s vysunutym podvozkem ukazuji kontrolky dal podvozek
+            bool up = cfg.Mode == OutMode.Game && !engine.Paused && !guard.Warned && tele.Gear != GearState.Deployed && tele.Gear != GearState.Deploying && tele.Gear != GearState.Retracting;
+            if (up && av.Voice.HullLevel > 0 && jump == null && cfg.On("hull") && cfg.On("hullled")) led = Callouts.HullLight(led, av.Voice.HullLevel, DateTime.UtcNow);
+            bool bare = up && av.Voice.ShieldsDown && cfg.On("shields") && cfg.On("shieldled"); if (bare) led = Callouts.ShieldLight(DateTime.UtcNow);
+            if (demo != "")
+            {
+                byte? d = LedDemo.Get(demo, (DateTime.UtcNow - demoAt).TotalSeconds, DateTime.UtcNow);
+                if (d == null || guard.Warned) cbDemo.SelectedIndex = 0; else led = d.Value; // skutecne varovani ma prednost
+            }
+            bool? wl = Callouts.WarnLight((DateTime.UtcNow - warnAt).TotalMilliseconds); if (wl != null && !guard.Warned && !bare) led = (byte)(led & ~9 | (wl.Value ? 9 : 0)); // N oranzove
+            bool? lk = Sound.LockLight((DateTime.UtcNow - lockAt).TotalMilliseconds); if (lk != null) led = (byte)(led & ~9 | (lk.Value ? 8 : 0)); // N cervene, L a R zustavaji
+            if (missile.Inbound && cfg.On("missile") || DateTime.UtcNow < missileDemo) led = (byte)(DateTime.UtcNow.Ticks / (TimeSpan.TicksPerMillisecond * 200) % 2 == 0 ? 56 : 0);
+            leds.Bits = cfg.Leds == 3 ? 0 : led;
+            if (led == ledNow) return;
+            ledNow = led; panel.Leds(led);
+        }
+
+        static bool IsAdmin()
+        {
+            try { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } catch { return false; }
+        }
+    }
+
+    // ---------- Aktualizace z GitHubu ----------
+    class Release { public string Version, Hash, News; }
+
+    static class Updater
+    {
+        public static string Base = "https://raw.githubusercontent.com/M3CT0S/McFlightBuddy---Star-Citizen-companion/";
+        public static Version Mine { get { return typeof(Updater).Assembly.GetName().Version; } }
+
+        // verze.txt: 1. radek verze, 2. SHA-256 programu, 3. co je noveho
+        public static Release Parse(string text, Version mine)
+        {
+            var l = text.Replace("\r", "").Split(new[] { '\n' }); Version v;
+            if (l.Length < 2 || !Version.TryParse(l[0].Trim(), out v)) return null;
+            string h = l[1].Trim().ToLowerInvariant(); if (h.Length != 64) return null;
+            foreach (char c in h) if ("0123456789abcdef".IndexOf(c) < 0) return null;
+            v = new Version(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision));
+            if (v <= mine) return null;
+            return new Release { Version = v.Build == 0 ? v.Major + "." + v.Minor : v.Major + "." + v.Minor + "." + v.Build, Hash = h, News = l.Length > 2 ? l[2].Trim() : "" };
+        }
+        static byte[] Get(string path)
+        {
+            // stary .NET sam od sebe TLS 1.2 nepouzije
+            System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072;
+            using (var w = new System.Net.WebClient()) return w.DownloadData(Base + path);
+        }
+        public static Release Check() { return Parse(Encoding.UTF8.GetString(Get("main/verze.txt")), Mine); }
+        // Ulozi se jen soubor, ktery presne odpovida otisku z verze.txt
+        public static void Download(Release r, string target)
+        {
+            var b = Get("v" + r.Version + "/McFlightBuddy.exe"); string h;
+            using (var sha = new SHA256Managed()) h = BitConverter.ToString(sha.ComputeHash(b)).Replace("-", "").ToLowerInvariant();
+            if (h != r.Hash) throw new InvalidDataException("stažený soubor nesouhlasí s otiskem, zkus to později.");
+            string part = target + ".part"; File.WriteAllBytes(part, b);
+            if (File.Exists(target)) File.Delete(target); File.Move(part, target);
+        }
+    }
+
+    static class Program
+    {
+        public const string Title = "McFlightBuddy v1";
+        // ikona je primo v programu; kdyz ji nekdo sestavi bez ni, zustane bezna
+        public static byte[] Data(string name)
+        {
+            using (var s = typeof(Program).Assembly.GetManifestResourceStream(name)) { if (s == null) return null; var b = new byte[s.Length]; int n = 0, k; while (n < b.Length && (k = s.Read(b, n, b.Length - n)) > 0) n += k; return b; }
+        }
+        static Icon ico; static bool icoDone;
+        public static Icon Ico { get { if (!icoDone) { icoDone = true; try { var b = Data("ikona.ico"); if (b != null) ico = new Icon(new MemoryStream(b)); } catch (Exception ex) { Trace("ikona: " + ex.Message); } } return ico; } }
+        // Program se driv jmenoval PanelBridge: jednou prejmenuje sam sebe a spusti se pod novym jmenem.
+        // Nastaveni a heslo zustavaji ve slozce %APPDATA%\PanelBridge, aby se o ne nikdo neprisel.
+        static bool Renamed()
+        {
+            string me = Application.ExecutablePath, name = Path.Combine(Path.GetDirectoryName(me), "McFlightBuddy.exe");
+            if (!string.Equals(Path.GetFileName(me), "PanelBridge.exe", StringComparison.OrdinalIgnoreCase)) return false;
+            try { if (File.Exists(name)) File.Delete(name); File.Move(me, name); } catch (Exception ex) { Trace("prejmenovani: " + ex.Message); return false; }
+            try { File.Delete(me + ".old"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { Process.Start(new ProcessStartInfo(name) { UseShellExecute = true }); return true; } catch (Exception ex) { Trace("prejmenovani: " + ex.Message); try { File.Move(name, me); } catch (IOException) { } return false; }
+        }
+        static Mutex single;
+        public static bool TakeSingle() { bool created; single = new Mutex(true, "PanelBridge_SwitchPanel", out created); return created; }
+        public static void ReleaseSingle() { if (single != null) { single.Dispose(); single = null; } }
+
+        // Zapis prubehu startu vedle programu, kdyz to nejde, tak do %APPDATA%\PanelBridge
+        static string logPath;
+        public static void Trace(string text)
+        {
+            try
+            {
+                if (logPath == null)
+                {
+                    logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "prubeh.txt");
+                    try { File.WriteAllText(logPath, "", Encoding.UTF8); }
+                    catch
+                    {
+                        string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PanelBridge");
+                        Directory.CreateDirectory(d); logPath = Path.Combine(d, "prubeh.txt"); File.WriteAllText(logPath, "", Encoding.UTF8);
+                    }
+                }
+                lock (typeof(Program)) File.AppendAllText(logPath, DateTime.Now.ToString("HH:mm:ss.fff") + "  " + text + Environment.NewLine, Encoding.UTF8);
+            }
+            catch { }
+        }
+        static void Fatal(object ex)
+        {
+            Trace("CHYBA: " + ex);
+            Native.MessageBoxW(IntPtr.Zero, "McFlightBuddy narazil na chybu. Podrobnosti jsou v souboru:\n" + logPath + "\n\n" + ex, Title, 0x10);
+        }
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            if (args.Length > 0 && args[0] == "--test") return SelfTest.Run(args);
+            Trace("start, Windows " + Environment.OSVersion.Version + ", .NET " + Environment.Version + ", 64bit " + Environment.Is64BitProcess);
+            AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) { Fatal(e.ExceptionObject); };
+            try { return RunWindow(); }
+            catch (Exception ex) { Fatal(ex); return 2; }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static int RunWindow()
+        {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object o, ThreadExceptionEventArgs e) { Fatal(e.Exception); };
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            if (Path.DirectorySeparatorChar == '\\' && Renamed()) return 0;
+            if (!TakeSingle()) { Trace("uz bezi"); MessageBox.Show("McFlightBuddy už běží. Najdeš ho na hlavním panelu, nebo ho ukonči ve Správci úloh."); return 1; }
+            Trace("vytvarim okno");
+            var f = new MainForm();
+            f.Shown += delegate { Trace("okno zobrazeno"); };
+            Application.Run(f);
+            Trace("konec");
+            return 0;
+        }
+    }
+
+    static class SelfTest
+    {
+        class Fake : IOutput
+        {
+            public List<string> E = new List<string>(); public bool? St; public bool Jump; public string Err;
+            public void Key(int c, bool d) { E.Add((d ? "+" : "-") + KeyCombo.Name(c)); }
+            public string Action(GameAction a) { E.Add(a.Name); return Err; }
+            public bool? GameState(string id) { return id == "jump" ? Jump : St; }
+            public string Raw() { return ""; }
+            public string Take() { string s = string.Join(" ", E.ToArray()); E.Clear(); return s; }
+        }
+        static int fails;
+        static void Eq(string name, string want, string got)
+        {
+            bool ok = want == got; if (!ok) fails++;
+            Console.WriteLine((ok ? "OK   " : "FAIL ") + name + (ok ? "" : ": cekano [" + want + "] dostal [" + got + "]"));
+        }
+        static void Avi(Func<double, DateTime> at)
+        {
+            string hg = ""; var hc = new Callouts(); double ht = 0; hc.Say += delegate(string id, string x) { hg += id + "@" + ht.ToString("0") + " "; };
+            for (int i = 0; i < 400; i++) { ht = i * 0.2; hc.Tick(new Snap { Ship = true, Class = "A", Nav = 1, Gear = GearState.Retracted, Hull = i < 50 ? 1 : i < 200 ? 0.45 : i < 220 ? 0.2 : i < 350 ? 0.2 : 1 }, at(ht)); }
+            Eq("trup: dvakrat a dost", "hull50@10 hull50@20 hull25@40 hull25@50 / 0", hg + "/ " + hc.HullLevel);
+            string hl = ""; for (int i = 0; i < 4; i++) hl += Callouts.ShieldLight(new DateTime(i * 2500000L)) + "," + Callouts.HullLight(0, 1, new DateTime(i * 4000000L)) + "," + Callouts.HullLight(5, 2, new DateTime(i * 2000000L)) + " "; Eq("kontrolky: stity a trup", "63,18,21 56,0,5 63,18,21 56,0,5", hl.Trim());
+            var hw = new short[44100]; for (int i = 0; i < 44100; i++) hw[i] = (short)(9000 * Math.Sin(i * 0.02) + 9000 * Math.Sin(i * 0.25)); var hh = VoicePack.Headset(hw); double lo = 0, hi = 0; for (int i = 20000; i < 40000; i++) { lo += hh[i] * Math.Sin(i * 0.02); hi += hh[i] * Math.Sin(i * 0.25); } int hp = 0; foreach (short q in hh) hp = Math.Max(hp, Math.Abs((int)q)); Eq("sluchatka: basy pryc", "True True", (hp > 20000 && hp < 28000) + " " + (Math.Abs(lo) * 5 < Math.Abs(hi) || Math.Abs(lo) < 2e7));
+            string got = ""; var c = new Callouts(); c.Say += delegate(string id, string x) { got += id + " "; }; Func<string> take = delegate { string r = got.Trim(); got = ""; return r; };
+            Func<Snap> ship = delegate { return new Snap { Ship = true, Actor = true, Class = "A", Place = "Bloom", Nav = 2, ShieldGen = true, Shield = 1, Hull = 1, QFuel = 1, H2 = 1, Radar = 500, Gear = GearState.Retracted, Hunger = 1, Thirst = 1 }; };
+            Snap s = ship(); for (int i = 0; i < 100; i++) c.Tick(ship(), at(i * 0.2)); Eq("hlas: v klidu ticho", "", take());
+            s = ship(); s.Shield = 0; for (int i = 0; i < 20; i++) c.Tick(s, at(20 + i * 0.2)); Eq("hlas: stity jednou", "shields", take());
+            Eq("stity: blikaji", "True", c.ShieldsDown.ToString()); s = ship(); s.Shield = 0.05; c.Tick(s, at(24.2)); Eq("stity: nabijeni", "False", c.ShieldsDown.ToString()); s.Shield = 0; c.Tick(s, at(24.4)); Eq("stity: zase dole", "True ", c.ShieldsDown + " " + take()); c.Tick(ship(), at(24.6)); Eq("stity: plne", "False", c.ShieldsDown.ToString());
+            s = ship(); s.Nav = 1; s.Shield = 0; for (int i = 0; i < 60; i++) c.Tick(s, at(30 + i * 0.2)); Eq("hlas: stity v NAV ticho", "", take());
+            s = ship(); s.Nav = 1; s.Q = 3; s.Spool = 1; c.Tick(s, at(45)); s = ship(); s.Nav = 1; s.Q = 4; s.Eta = 40; c.Tick(s, at(46));
+            for (int e = 39; e > 0; e--) { s = ship(); s.Nav = 1; s.Q = 4; s.Eta = e; c.Tick(s, at(86 - e)); } s = ship(); s.Nav = 1; s.Q = 5; c.Tick(s, at(87)); Eq("hlas: skok", "qready arrive qdone", take());
+            for (int i = 0; i < 3; i++) { s = ship(); s.Nav = 1; s.QFuel = 0.2; s.Armistice = true; c.Tick(s, at(88 + i)); } Eq("hlas: palivo a zona", "qfuel armin", take());
+            Action<double, double, double, double, int, GearState> fly = delegate(double t0, double from, double step, double speed, int n, GearState g) { for (int i = 0; i < n; i++) { s = ship(); s.Radar = from + i * step; s.Speed = speed; s.Gear = g; c.Tick(s, at(t0 + i * 0.2)); } };
+            const GearState In = GearState.Retracted;
+            fly(100, 500, -12, 60, 33, In); Eq("hlas: rychle klesani nad 100 m ticho", "armout", take()); fly(107, 104, -0.4, 60, 40, In); Eq("hlas: vodorovne nizko jednou", "toolow", take());
+            fly(115, 88, 0, 60, 60, In); Eq("hlas: porad nizko ticho", "", take()); fly(127, 88, 0, 60, 75, In); Eq("hlas: po 30 s znovu", "toolow", take());
+            fly(142, 150, 0, 60, 10, In); take(); fly(144, 98, -2, 60, 34, In); Eq("hlas: klesani pod 40 m", "pullup", take()); fly(151, 30, 0, 60, 60, GearState.Deployed); Eq("hlas: s venku podvozkem ticho", "", take());
+            fly(171, 300, 0, 60, 10, In); take(); fly(173, 60, -0.4, 5, 125, In); Eq("hlas: pomale priblizeni bez podvozku", "gearup", take());
+            fly(198, 300, 0, 0, 8, In); for (int i = 0; i < 8; i++) { s = ship(); s.Radar = 12.6; s.Landed = true; c.Tick(s, at(199.6 + i * 0.2)); } Eq("hlas: dosednuti velke lodi", "touchdown", take());
+            fly(201.2, 13, 0.3, 40, 60, In); Eq("hlas: po vzletu ticho", "liftoff", take()); fly(213.2, 125, 0, 60, 5, In); fly(214.2, 115, -0.3, 60, 20, In); Eq("hlas: vyska se pocita od bricha", "toolow", take());
+            c.On = delegate(string id) { return id != "toolow"; }; fly(220, 150, 0, 60, 60, In); fly(232, 90, 0, 60, 20, In); Eq("funkce: vypnuta mlci", "", take()); c.On = delegate { return true; }; c.Tick(ship(), at(236.1));
+            var fs = new Settings(); fs.Opt["hull"] = false; string fp = Path.GetTempFileName(); fs.Save(fp); var fl = Settings.Load(fp); File.AppendAllText(fp, "opt.crew=False\r\n"); var fo = Settings.Load(fp); File.Delete(fp);
+            Eq("funkce: ulozeni", "False True False True", fl.On("hull25") + " " + fl.On("shields") + " " + fo.On("cold") + " " + fo.On("lock"));
+            string mis = ""; for (int i = 0; i < Callouts.Phrases.Length; i += 2) if (!Callouts.Phrases[i].StartsWith("ck.") && Array.IndexOf(Features.List, Features.Of(Callouts.Phrases[i])) < 0) mis += Callouts.Phrases[i] + " "; Eq("funkce: kazde hlaseni ma vypinac", "", mis);
+            var gk = GameKeys.FromText("<ActionMaps><ActionProfiles version='1' optionsVersion='2' rebindVersion='2' profileName='default'><options type='joystick' instance='2'/><modifiers /><actionmap name='spaceship_power'><action name='v_engineering_assignment_reset'><rebind input='js2_ '/></action><action name='v_power_toggle'><rebind input='js2_button5' multiTap='2'/></action></actionmap></ActionProfiles></ActionMaps>");
+            Func<string, GameKeys.Act> ac = delegate(string id) { return GameKeys.All.Find(x => x.Name == id); }; var rs = ac("v_engineering_assignment_reset"); var wi = ac("v_engineering_assignment_weapons_increase");
+            Eq("klavesy: cteni", "f8|–|J2: tlačítko 5", gk.Current(rs, false) + "|" + GameKeys.Show(gk.Current(rs, true), true) + "|" + GameKeys.Show(gk.Current(ac("v_power_toggle"), true), true));
+            gk.Set(rs, false, GameKeys.ToGame("LAlt+Num5")); gk.Set(rs, true, "js1_hat1_up"); gk.Set(wi, false, ""); string lay = gk.Layout(); var g2 = GameKeys.FromText(lay);
+            Eq("klavesy: zmena a profil", "lalt+np_5|js1_hat1_up||True|True|True", g2.Current(rs, false) + "|" + g2.Current(rs, true) + "|" + g2.Current(wi, false) + "|" + lay.Contains("profileName=\"McFlightBuddy\"") + "|" + lay.Contains("input=\"js2_button5\" multiTap=\"2\"") + "|" + lay.Contains("input=\"kb1_ \""));
+            Eq("klavesy: stejna", "v_engineering_assignment_shields_max", GameKeys.FromText("<ActionMaps/>").Same(ac("v_engineering_assignment_shields_increase"), false)[0].Name);
+            string gd = Path.Combine(Path.GetTempPath(), "pbkeys" + Guid.NewGuid().ToString("N")), pd = Path.Combine(gd, "Profiles", "default"); Directory.CreateDirectory(pd); File.WriteAllText(Path.Combine(pd, "actionmaps.xml"), "<ActionMaps><ActionProfiles version=\"1\" profileName=\"default\"><actionmap name=\"spaceship_power\"/></ActionProfiles></ActionMaps>"); File.SetLastWriteTimeUtc(Path.Combine(pd, "actionmaps.xml"), DateTime.UtcNow.AddHours(-1));
+            string orig = File.ReadAllText(Path.Combine(pd, "actionmaps.xml")); var g3 = GameKeys.Open(GameKeys.Find(gd)); g3.Set(rs, false, "f9"); g3.Save(); var g4 = GameKeys.Open(gd); Eq("klavesy: ulozeni", "f9 True f8 True", g4.Current(rs, false) + " " + g4.Pending + " " + GameKeys.OpenLive(gd).Current(rs, false) + " " + (orig == File.ReadAllText(Path.Combine(pd, "actionmaps.xml")) && File.Exists(Path.Combine(gd, "Controls", "Mappings", GameKeys.BackupFile)))); Directory.Delete(gd, true);
+            int bad = 0; foreach (var x in GameKeys.All) if (x.DefKb != "" && !x.DefKb.Contains("m") && GameKeys.ToCombo(x.DefKb) == null) { bad++; Console.WriteLine("  neznama klavesa " + x.DefKb); } Eq("klavesy: vychozi umim prevest", "0", bad.ToString());
+            Eq("pipy: klavesy", "LAlt + F5|F6|F8|", GameKeys.Show(Pips.Key(Pips.Action("weapons", "decrease"), null), false) + "|" + GameKeys.Show(Pips.Key(Pips.Action("engine", "max"), null), false) + "|" + GameKeys.Show(Pips.Key(Pips.Action("", "reset"), null), false) + "|" + Pips.Action("raketa", "max"));
+            // tri ruzne "vety" z posuvnych tonu, pokazde v jinem tempu; ticho a sum nesmi projit
+            Func<int, double, int, short[]> say3 = delegate(int kind, double tempo, int seed)
+            {
+                var rn = new Random(seed); int len = (int)(11000 * tempo), pad = 3000; var o3 = new short[len + pad * 2]; double ph = 0;
+                for (int i = 0; i < o3.Length; i++) { double v3 = (rn.NextDouble() - 0.5) * 120; int q3 = i - pad; if (q3 >= 0 && q3 < len && kind > 0) { double u3 = q3 / (double)len, f3 = kind == 1 ? 300 + 1500 * u3 : kind == 2 ? 2600 - 1900 * u3 : 700 + 500 * Math.Sin(u3 * 12); ph += 2 * Math.PI * f3 / 16000; v3 += 6000 * (Math.Sin(ph) + 0.5 * Math.Sin(2 * ph)); } o3[i] = (short)v3; }
+                return o3;
+            };
+            string cf = Path.GetTempFileName(); File.Delete(cf); var cs = new Commands(cf); for (int i = 0; i < 3; i++) for (int t3 = 0; t3 < 3; t3++) cs.All[i].Prints.Add(Speech.Print(say3(i + 1, 1 + t3 * 0.08, i * 10 + t3))); cs.Save(); cs = new Commands(cf); File.Delete(cf);
+            string res = "", wy; for (int i = 0; i < 3; i++) { var m3 = cs.Match(Speech.Print(say3(i + 1, 1.12, 77 + i)), out wy); res += (m3 == null ? "?" : m3.Name) + " "; } Eq("povely: poznani po ulozeni", "Zbraně Rakety Skenování", res.Trim()); Eq("povely: ticho", "True", (Speech.Print(say3(0, 1, 5)) == null).ToString());
+            int na = 0; foreach (var x in new Commands(null).All) if (Commands.Title(x.Action) == x.Action) na++; Eq("povely: vychozi akce existuji", "0 True", na + " " + Commands.Banned("key:spaceship_general|v_self_destruct"));
+            var kf = GameKeys.FromText("<ActionMaps/>"); string f1 = kf.Free(); kf.Set(rs, false, f1); Eq("klavesy: volna", "True", (f1 != null && kf.Free() != f1).ToString());
+            foreach (var n3 in VoicePack.Names()) Eq("hlas " + n3, new Settings().Say.Count.ToString(), VoicePack.Load(n3, new Settings().Say, n3 == "Emma").Count.ToString());
+            var gs = new short[44100]; for (int i = 0; i < gs.Length; i++) gs[i] = 20000; var gp = Sound.GroundSound(true, gs); var gl = Sound.GroundSound(false, gs); int cl = 0; foreach (var v5 in gp) if (Math.Abs((int)v5) > 32000) cl++;
+            Eq("zeme: delka a bez hlasu", "True True True 0", (gp.Count > 44100 * 1.4 && gp.Count < 44100 * 1.8) + " " + (gl.Count > 44100 * 1.3 && gl.Count < 44100 * 1.8) + " " + (Sound.GroundSound(true, null).Count > 20000) + " " + cl);
+            var sf = new short[8000]; for (int i = 0; i < 8000; i++) sf[i] = 20000; sf = Voice.Soft(sf); Eq("hlas: bez lupnuti", "0 True 20000", sf[0] + " " + (Math.Abs((int)sf[7999]) < 5) + " " + sf[4000]);
+            Eq("hlas: poradi", "True False", Sound.Urgent("pullup") + " " + Sound.Urgent("qdone"));
+            var mk = Pips.MfdKeys(); var mg3 = GameKeys.FromText("<ActionMaps/>"); int mn3 = 0; foreach (var w in mk) if (GameKeys.ToCombo(mg3.Current(w.Value, false)) == null) { string fr = mg3.Free(); if (fr != null && GameKeys.ToCombo(fr) != null) { mg3.Set(w.Value, false, fr); mn3++; } } Eq("mfd: akce a volne klavesy", "17 15 True", mk.Count + " " + mn3 + " " + (mg3.Free() != null));
+            var sp = Features.Spoken(); Eq("nabidka: vsechny vety", (Callouts.Phrases.Length / 2).ToString(), sp.Count.ToString());
+            var go = new GearGuard { Off = true }; bool gw = false; go.Warn += delegate { gw = true; }; go.LeverMoved(true, at(0)); go.Tick(GearState.Retracted, at(1)); Eq("funkce: vypnute hlidani podvozku", "0 False", go.Tick(GearState.Retracted, at(20)) + " " + gw);
+            string rh = ""; for (int m = 0; Sound.LockLight(m) != null; m += 15) rh += Sound.LockLight(m) == true ? "#" : ".";
+            Eq("lock: rytmus N", "....###...###...###...............###...###...###...........", rh);
+            string gr = ""; for (int m = 0; m < 1100; m += 50) gr += Sound.GearLight(m) ? "#" : "."; Eq("podvozek: rytmus kontrolek", "..###..###..###..###..", gr);
+            string wr = ""; for (int m = 0; m < 1400; m += 100) { var w = Callouts.WarnLight(m); wr += w == null ? "-" : w.Value ? "#" : "."; } Eq("varovani: probliknuti N", "##..##..##..--", wr);
+            Eq("varovani: ktera", "True True False False", Callouts.IsWarning("shields") + " " + Callouts.IsWarning("toolow") + " " + Callouts.IsWarning("liftoff") + " " + Callouts.IsWarning("qdone"));
+            string dm = ""; for (int i = 2; i < LedDemo.Items.Length; i += 2) { if (LedDemo.Get(LedDemo.Items[i], 0.1, at(0)) == null) dm += LedDemo.Items[i] + " chybi "; if (LedDemo.Get(LedDemo.Items[i], 60, at(0)) != null) dm += LedDemo.Items[i] + " nekonci "; } Eq("zkouska kontrolek", "", dm);
+            Eq("zkouska nabijeni", "0 18 27 63", LedDemo.Get("charge", 0, at(0)) + " " + LedDemo.Get("charge", 1, at(0)) + " " + LedDemo.Get("charge", 2.5, at(0)) + " " + LedDemo.Get("charge", 3.9, at(0)));
+            Eq("obrazek kontrolek", "oranzova cervena zelena zhasnuta", LedView.Name(63, 1) + " " + LedView.Name(56, 2) + " " + LedView.Name(7, 4) + " " + LedView.Name(3, 4));
+            for (int i = 0; i < 8; i++) { s = ship(); s.Radar = 3; s.Landed = true; c.Tick(s, at(236.4 + i * 0.2)); } Eq("hlas: dosednuti", "touchdown", take());
+            for (int i = 0; i < 9; i++) { s = ship(); s.Radar = 3; s.Landed = true; s.Thirst = 0.1; c.Tick(s, at(240 + i)); } Eq("hlas: posadka", "water", take());
+            s = new Snap { Ship = true, OpMode = 8, Spool = 0.5 }; Eq("ledky: nabijeni", "27", JumpLeds.Get(s, at(0)).ToString()); s.Spool = 1; Eq("ledky: nabito", "63", JumpLeds.Get(s, at(0)).ToString()); s.Calib = 1; Eq("ledky: zamereno", "7", JumpLeds.Get(s, at(0)).ToString());
+            s.Gear = GearState.Deployed; Eq("ledky: podvozek ma prednost", "", JumpLeds.Get(s, at(0)).ToString());
+            bool pw = false; var ck = new Checklist(); ck.Say += delegate(string x) { got += x + " "; }; ck.Items.Add(new Checklist.Item { Id = "ck.power", Text = "a", Done = () => pw }); ck.Items.Add(new Checklist.Item { Id = "ck.radar", Text = "b", Done = () => null }); ck.Items.Add(new Checklist.Item { Id = "ck.gear", Text = "c", Done = () => true });
+            ck.Start(at(0)); for (int i = 0; i < 100; i++) { if (i == 80) pw = true; ck.Tick(at(i * 0.2)); } for (int i = 0; i < 40; i++) ck.Tick(at(20 + i * 0.2)); Eq("checklist", "ck.begin ck.power ck.power ck.ok ck.gear ck.ok ck.end", take()); Eq("checklist hotov", "True False", ck.Finished + " " + ck.Active);
+            Eq("signatura 3185", "Stileron, 1 kámen", Signatures.Find(3185)); Eq("signatura 6370", "Stileron, 2 kameny", Signatures.Find(6370)); Eq("signatura 6771", "Přesně nic. Nejblíž: Riccite, 2 kameny (6770)", Signatures.Find(6771));
+            Eq("cas", "90 45 0 0", Timers.Minutes("1:30") + " " + Timers.Minutes("45") + " " + Timers.Minutes("x") + " " + Timers.Minutes("1:75"));
+            string tf = Path.Combine(Path.GetTempPath(), "pbtest", "c.txt"); File.Delete(tf); var tm = new Timers(tf); tm.Add("Rud|a", 1, at(0)); int due = 0; tm = new Timers(tf); tm.Due += delegate { due++; }; tm.Tick(at(30)); tm.Tick(at(61)); tm.Tick(at(70)); Eq("casovac po restartu jednou", "1 Rud|a", due + " " + tm.All[0].Name);
+            string df = Path.Combine(Path.GetTempPath(), "pbtest", "d.csv"); File.Delete(df); var d = new Diary { Target = df }; s = ship(); s.Uec = 1000; d.Tick(s, at(0)); s = ship(); s.Uec = 1500; for (int i = 1; i < 6; i++) d.Tick(s, at(i)); s = ship(); s.Uec = 1400; s.Landed = true; for (int i = 6; i < 12; i++) d.Tick(s, at(i));
+            Eq("denik", "500 100 1 5", d.Earned + " " + d.Spent + " " + d.Landings + " " + File.ReadAllLines(df).Length);
+            var web = new WebScreen { Key = "tajnyklic1", Data = () => "{}", Command = delegate { got += "cmd "; } }; web.Start(false, 0);
+            Func<string, string, string> req = delegate(string m, string u) { using (var t = new TcpClient("127.0.0.1", web.Listening)) { var b = Encoding.ASCII.GetBytes(m + " " + u + " HTTP/1.1\r\nHost: x\r\n\r\n"); t.GetStream().Write(b, 0, b.Length); return new StreamReader(t.GetStream()).ReadToEnd().Split(new[] { '\r' })[0]; } };
+            Eq("web: bez klice nic", "HTTP/1.1 403 Error", req("GET", "/data")); Eq("web: s klicem", "HTTP/1.1 200 OK", req("GET", "/data?k=tajnyklic1")); req("GET", "/checklist?on=1&k=tajnyklic1"); Eq("web: GET nic nespusti", "", take()); req("POST", "/checklist?on=1&k=tajnyklic1"); Eq("web: POST ano", "cmd", take()); web.Stop();
+        }
+        static void Wait(Func<bool> f) { for (int i = 0; i < 60 && !f(); i++) Thread.Sleep(100); }
+
+        public static int Run(string[] args)
+        {
+            const int Off = 1 << 13, Start = 1 << 17, Up = 1 << 18, Dn = 1 << 19;
+            var f = new Fake(); var s = new Settings { TapMs = 20, Mode = OutMode.Keyboard, KnobMs = 0 }; bool focus = true;
+            var e = new Engine(f, s, delegate { return focus; }, new GearGuard());
+            Func<int, string> step = delegate(int st) { e.State(st); e.Flush(); return f.Take(); };
+            Eq("dekodovani", (1 | Off | Dn).ToString(), Panel.Decode(new byte[] { 0, 1, 0x20, 0x08 }).ToString());
+            Eq("vychozi poloha nic neposle", "", step(Off | Dn));
+            Eq("klavesnice podvozek", "+N -N", step(Off | Up));
+            Eq("klavesnice START", "+RAlt +R -R -RAlt", step(Start | Up));
+            focus = false; Eq("mimo hru nic", "", step(Off | Up | 1)); focus = true;
+            s.Rows[0].Hold = true; step(Off | Up); Eq("drzet", "+U", step(Off | Up | 1));
+            e.Reset(); e.Flush(); Eq("odpojeni pusti drzene", "-U", f.Take());
+
+            s.Mode = OutMode.Game; step(Off | Up);
+            f.St = false; Eq("hra: paka dolu vysune", "v_deploy_landing_system", step(Off | Dn));
+            f.St = false; Eq("hra: uz zasunuto, nic neposila", "", step(Off | Up));
+            f.St = true; Eq("napajeni se posle, i kdyz hra tvrdi ze bezi", "v_power_set_on", step(Off | Up | 1)); step(Off | Up); f.Take();
+            const int Pit = 1 << 5; string said = ""; Action<string> hear = delegate(string x) { said += x; }; e.Log += hear; e.WingMs = 50;
+            f.St = false; Eq("kridla: roztahnout", "v_transform_cycle", step(Off | Up | Pit)); Thread.Sleep(300); Eq("kridla: nepohnula se, ohlasi", "True", said.Contains("nepohnula").ToString());
+            f.St = false; Eq("kridla: uz slozena, nic", "", step(Off | Up));
+            f.St = true; Eq("kridla: uz roztazena, nic", "", step(Off | Up | Pit)); Eq("kridla: slozit", "v_transform_cycle", step(Off | Up)); e.Log -= hear;
+            f.St = null; Eq("aurora: prvni pohyb prepne", "v_transform_cycle", step(Off | Up | Pit)); Eq("aurora: slozit", "v_transform_cycle", step(Off | Up));
+            s.Layout.Set("R", "PITOT HEAT_ON", "-"); step(1 << 14 | Up); step(1 << 14 | Up | Pit); step(Off | Up | Pit); f.Take();
+            Eq("aurora: po zmene jinde uz slozena, nic", "", step(Off | Up)); Eq("aurora: pak zase sedi", "v_transform_cycle", step(Off | Up | Pit));
+            e.Paused = true; step(Off | Up); e.Paused = false; Eq("aurora: srovnani pri pozastaveni", "v_transform_cycle", step(Off | Up | Pit)); step(Off | Up); f.Take();
+            s.Layout = Plan.Parse(Plan.Default);
+            f.St = null; Eq("hra: neznamy stav posle primy prikaz", "v_deploy_landing_system", step(Off | Dn));
+            e.Paused = true; Eq("pozastaveno nic", "", step(Off | Up)); e.Paused = false;
+
+            var g = new GearGuard(); int warns = 0; g.Warn += delegate { warns++; };
+            var t = new DateTime(2026, 1, 1); Func<double, DateTime> at = delegate(double x) { return t.AddSeconds(x); };
+            g.LeverMoved(false, at(0));
+            Eq("straz: mimo lod zhasnuto", "0", g.Tick(GearState.Unknown, at(1)).ToString());
+            g.Tick(GearState.Deployed, at(10)); Eq("straz: po nasednuti chvili ceka", "0", warns.ToString());
+            g.Tick(GearState.Deployed, at(12)); g.Tick(GearState.Deployed, at(13)); Eq("straz: nesoulad varuje jednou", "1", warns.ToString());
+            g.LeverMoved(true, at(14)); Eq("straz: srovnani paky = zelena", "7", g.Tick(GearState.Deployed, at(14.1)).ToString());
+            g.LeverMoved(false, at(20)); g.Commanded(true, at(20));
+            Eq("straz: pohyb = oranzova", "63", g.Tick(GearState.Retracting, at(21)).ToString());
+            Eq("straz: zasunuto = zhasnuto", "0", g.Tick(GearState.Retracted, at(26)).ToString()); Eq("straz: bez varovani", "1", warns.ToString());
+            g.LeverMoved(true, at(30)); g.Commanded(false, at(30)); g.Tick(GearState.Retracted, at(30.1)); Eq("straz: odmitnuty prikaz varuje hned", "2", warns.ToString());
+            g.LeverMoved(false, at(31)); g.Tick(GearState.Retracted, at(31.1)); g.LeverMoved(true, at(32)); g.Commanded(true, at(32));
+            g.Tick(GearState.Retracted, at(35)); Eq("straz: hra neudelala nic, varuje", "3", warns.ToString());
+
+            string p = Path.Combine(Path.GetTempPath(), "pbtest", "n.ini");
+            s.Pass = "tajne-Heslo123"; s.Rows[4].Keys = "LCtrl+F5"; s.Save(p); var l = Settings.Load(p);
+            Eq("ulozeni", "Game LCtrl+F5 tajne-Heslo123", l.Mode + " " + l.Rows[4].Keys + " " + l.Pass);
+            Eq("heslo neni v souboru citelne", "False", File.ReadAllText(p).Contains("tajne").ToString());
+            var lay = Plan.Parse(Plan.Default); Eq("vychozi rozlozeni bez chyb", "", string.Join(", ", lay.Errors.ToArray()));
+            Eq("rozlozeni tam a zpet", lay.ToString(), Plan.Parse(lay.ToString()).ToString());
+            const int Ice = 1 << 4, Both = 1 << 16, R = 1 << 14, L = 1 << 15;
+            e.Reset(); step(Off | Up); f.St = null;
+            Eq("knoflik: let", "v_ifcs_gravity_compensation_on", step(Off | Up | Ice));
+            Eq("knoflik: tezba", "v_set_mining_mode", step(Both | Up | Ice));
+            Eq("tezba: vraceni packy nic", "", step(Both | Up)); Eq("tezba: modul 1", "v_mining_use_consumable1", step(Both | Up | Ice));
+            const int Bea = 1 << 8; f.St = false; Eq("decoupled prepne", "v_ifcs_vector_decoupling_toggle", step(Both | Up | Bea)); f.St = false; Eq("uz coupled, nic", "", step(Both | Up));
+            f.St = false; Eq("SCM: OFF = zbrane", "v_set_guns_mode", step(Off | Up)); Eq("SCM: L = zapne NAV", "v_master_mode_set_nav", step(L | Up));
+            const int Nav = 1 << 9; f.St = true;
+            step(L | Up); f.Take(); Eq("OFF v NAV, packa dole = SCM", "v_master_mode_set_scm", step(Off | Up));
+            step(L | Up); f.Jump = true; Eq("OFF pri skoku NAV nevypne", "v_set_flight_mode", step(Off | Up)); f.Jump = false;
+            step(L | Up | Nav); Eq("OFF v NAV, packa nahore = let", "v_set_flight_mode", step(Off | Up | Nav)); step(Off | Up); f.Take();
+            f.St = null; step(Both | Up); s.KnobMs = 150; step(Start | Up | Ice); step(R | Up | Ice); step(0 | Up | Ice); step(L | Up | Ice);
+            Eq("knoflik: prujezd nic neposila", "", f.Take()); Thread.Sleep(400); e.Flush(); Eq("knoflik: az cilova poloha", "v_set_quantum_mode", f.Take());
+            var mg = new MissileGuard(); string ev = ""; mg.Locked += delegate { ev += "L"; }; mg.Launched += delegate { ev += "R"; }; mg.Cleared += delegate { ev += "C"; };
+            mg.Tick(1, at(0)); mg.Tick(6, at(1)); mg.Tick(6, at(5)); Eq("raketa: zamereni jen jednou", "L", ev);
+            mg.Tick(5, at(6)); mg.Tick(5, at(9)); mg.Tick(6, at(9.1)); mg.Tick(5, at(9.2)); Eq("raketa: start, kratky vypadek nevadi", "LR", ev); Eq("raketa: kontrolky blikaji", "True", mg.Inbound.ToString());
+            mg.Tick(6, at(9.7)); mg.Tick(6, at(12)); Eq("raketa: konec, zamereni se neopakuje", "LRC", ev);
+            mg.Tick(1, at(13)); mg.Tick(1, at(15)); mg.Tick(4, at(16)); Eq("raketa: nove zamereni", "LRCL", ev);
+            mg.Tick(5, at(17)); mg.Tick(0, at(18)); Eq("raketa: vystoupeni z lodi alarm ukonci", "LRCLRC", ev);
+            var rg = new RadarGuard(); int lost = 0; rg.Lost += delegate { lost++; };
+            rg.Tick(true, true, false, at(0)); rg.Tick(false, true, true, at(1)); rg.Tick(false, true, true, at(9)); Eq("radar: pri skoku ticho", "0", lost.ToString());
+            rg.Tick(false, true, false, at(10)); rg.Tick(false, true, false, at(12.1)); rg.Tick(false, true, false, at(20)); Eq("radar: po skoku jednou", "1", lost.ToString());
+            rg.Tick(true, true, false, at(21)); rg.Tick(false, false, false, at(22)); rg.Tick(false, false, false, at(30)); Eq("radar: vypnuta lod ticho", "1", lost.ToString());
+            var pc = new byte[4000]; for (int q = 1000; q < 2000; q += 2) BitConverter.GetBytes((short)5000).CopyTo(pc, q); var cl = Voice.Clean(pc); Eq("hlas: orez a hlasitost", "500 28000", cl.Length + " " + cl[0]);
+            var mx = Sound.Tones(1000, 10); int mc = mx.Count; Sound.Mix(mx, cl, mc); Eq("hlas: az za pipnutim", (mc + 500) + " 28000", mx.Count + " " + mx[mc]);
+            var fd = new Dictionary<string, long>(); new Pb(new byte[] { 0x08, 1, 0x12, 4, 0x08, 1, 0x10, 1, 0x1D, 0, 0, 0, 0 }).Flags("x", 1, fd); Eq("priznaky letu", "x.1 x.2.1 x.2.2", string.Join(" ", new List<string>(fd.Keys).ToArray()));
+            Eq("priznaky: rozdil", "a 0->1, b 1->0", Avionics.Diff(new Dictionary<string, long> { { "b", 1 }, { "c", 2 } }, new Dictionary<string, long> { { "a", 1 }, { "c", 2 } }));
+            Avi(at); 
+            byte[] wv = Sound.Wav(1000, 100); int peak = 0; for (int q = 44; q < wv.Length; q += 2) peak = Math.Max(peak, Math.Abs((int)BitConverter.ToInt16(wv, q))); Eq("zvuk: 25 % je tise", "True", (peak > 500 && peak < 1500).ToString()); Eq("zvuk: delka a hlavicka", "8864 RIFF 8820", wv.Length + " " + Encoding.ASCII.GetString(wv, 0, 4) + " " + BitConverter.ToInt32(wv, 40));
+            Eq("INPUT ma spravnou velikost", IntPtr.Size == 8 ? "40" : "28", Marshal.SizeOf(typeof(Native.INPUT)).ToString());
+
+            if (args.Length > 1)
+            {
+                var tl = new Telemetry { Port = int.Parse(args[1]) }; string text = "";
+                tl.Status += delegate(string x, bool ok) { text = x; };
+                tl.Configure("spatne"); tl.Start();
+                Wait(delegate { return text.Contains("odmítla"); }); Eq("server: spatne heslo", "Hra odmítla heslo, vlož ho znovu", text);
+                string pw = new string('x', 128);
+                Eq("server: akce bez hesla", "hra odmítla heslo", tl.Trigger("v_lights_on"));
+                tl.Configure(pw);
+                Wait(delegate { return tl.Gear == GearState.Retracted; }); Eq("server: stav podvozku", "Retracted", tl.Gear.ToString());
+                Eq("server: svetla/stity/zbrane", "True True False", tl.State("lights") + " " + tl.State("shields") + " " + tl.State("weapons"));
+                Eq("server: vysunout", "", tl.Trigger("v_deploy_landing_system") ?? "");
+                Wait(delegate { return tl.Gear == GearState.Deploying; }); Eq("server: vysouva se", "Deploying", tl.Gear.ToString());
+                Wait(delegate { return tl.Gear == GearState.Deployed; }); Eq("server: vysunuto", "Deployed", tl.Gear.ToString());
+                Eq("server: nedostupna akce", "teď není k dispozici (nesedíš v lodi?)", tl.Trigger("v_vtol_on"));
+                Eq("server: akce vypnute", "True", tl.Trigger("v_lights_off").Contains("Game Telemetry Actions").ToString());
+                Eq("server: coupled", "False", tl.State("decoupled").ToString()); tl.Trigger("v_ifcs_vector_decoupling_toggle"); Wait(delegate { return tl.State("decoupled") == true; }); Eq("server: decoupled", "True", tl.State("decoupled").ToString());
+                tl.Trigger("misl"); Wait(delegate { return tl.Lamp(10) == 5; }); Eq("server: kontrolka rakety", "5", tl.Lamp(10).ToString());
+                Eq("server: radar ma proud", "True", tl.State("sensors").ToString()); tl.Trigger("radar"); Wait(delegate { return tl.State("sensors") == false; }); Eq("server: radar bez proudu", "False", tl.State("sensors").ToString());
+                Wait(delegate { return tl.Read().Uec > 0 && tl.Read().Ship; }); var sn = tl.Read(); Eq("server: cely snimek", "MISC_Prospector|Pyro › Bloom|True|12345|0.5|0.73|Tezba|1/3|6|Stanton|12", sn.Class + "|" + sn.Place + "|" + sn.Armistice + "|" + sn.Uec + "|" + sn.QFuel.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + Math.Round(sn.Hunger, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + sn.Contract + "|" + sn.ObjDone + "/" + sn.ObjTotal + "|" + sn.Decoy + "|" + sn.Dest + "|" + sn.Eta); Eq("server: vyska FLT_MAX = nic", "NaN", sn.Alt.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                Eq("server: kridla slozena", "False", tl.State("transform").ToString()); tl.Trigger("v_transform_cycle"); Wait(delegate { return tl.State("transform") == true; }); Eq("server: kridla roztazena", "True", tl.State("transform").ToString());
+                Thread.Sleep(6000); Eq("server: dlouhy proud drzi", "Deployed", tl.Gear.ToString());
+                tl.Trigger("leave"); Wait(delegate { return tl.Gear == GearState.Unknown; }); Eq("server: vystoupeni z lodi", "Unknown", tl.Gear.ToString());
+            }
+            Console.WriteLine(fails == 0 ? "VSE OK" : "CHYB: " + fails);
+            return fails;
+        }
+    }
+}

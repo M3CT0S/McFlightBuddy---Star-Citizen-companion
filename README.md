@@ -1,0 +1,40 @@
+<img src="ikona.png" width="128" alt="McFlightBuddy">
+
+# McFlightBuddy v1
+
+Bezplatný pomocník do **Star Citizenu** pro Windows. Vytvořil **M3CT0S**.
+
+**[Stáhnout McFlightBuddy.exe](https://github.com/M3CT0S/McFlightBuddy---Star-Citizen-companion/raw/main/McFlightBuddy.exe)** – jediný soubor, nic se neinstaluje.
+
+## Co umí
+
+- **Logitech/Saitek Switch Panel:** páčky, otočný knoflík i kontrolky podvozku propojené s lodí
+- **Hlasová varování:** raketa, zaměření, štíty, trup, „Too low, terrain“, „Pull up“, palivo, kyslík a další
+- **Druhá obrazovka** v prohlížeči tabletu nebo telefonu: stav lodi, energie, MFD, vlastní rozložení
+- **Klávesy ve hře:** přehled a úpravy ovládání, uložené jako profil pro hru
+- **Hlasové povely** s tlačítkem pro mluvení, zpracované jen na tvém PC
+
+Bez panelu fungují varování, druhá obrazovka, klávesy i povely.
+
+## První spuštění
+
+1. Dej `McFlightBuddy.exe` do vlastní složky.
+2. Ve hře: *Options → Comms, FOIP, VR & Head Tracking* → **Game Telemetry = Yes**, **Game Telemetry Actions = Yes**, **Local Services Access = Local Only**.
+3. Tamtéž klikni na **Game Telemetry Passphrase**, tím se heslo zkopíruje.
+4. V programu klikni na **Vložit heslo ze hry**. Heslo nikomu neposílej.
+
+Podrobný návod je v [NAVOD.txt](NAVOD.txt).
+
+Program není digitálně podepsaný, takže Windows můžou před spuštěním varovat. Kdo chce, sestaví si ho ze zdrojového kódu dvojklikem na `sestavit.bat`.
+
+## Aktualizace
+
+Program sám pozná novou verzi a nabídne ji žlutým tlačítkem. Stáhne ji až po kliknutí.
+
+## Soukromí
+
+Používá oficiální telemetrii hry, nečte její paměť. Data ze hry ani zvuk z mikrofonu nikam neposílá. Na internet se připojuje jen kvůli dotazu na novou verzi, a ten jde vypnout.
+
+---
+
+Neoficiální fanouškovský projekt, není spojený s Cloud Imperium Games ani se společností Logitech. Star Citizen® je ochranná známka Cloud Imperium Rights LLC. Použité součásti třetích stran: [LICENCE-TRETICH-STRAN.txt](LICENCE-TRETICH-STRAN.txt).

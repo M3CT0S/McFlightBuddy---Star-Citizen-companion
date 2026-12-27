@@ -1,0 +1,3 @@
+1.1
+5bba6d98c63bd1e0338abd9b509a1df52c62ea62dfdcb4a0e4a4563d796f8a31
+štíty a trup s alarmem a kontrolkami, hlas ze sluchátek, nová ikona, aktualizace z GitHubu

@@ -1,0 +1,799 @@
+﻿// Palubni systemy PanelBridge: hlas, ukazatel skoku, checklist, denik, posadka, casovace, signatury, druha obrazovka.
+// Nic v tomto souboru neposila povely do hry. Jen cte, hlasi a zobrazuje.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace PanelBridge
+{
+    // Jeden okamzik hry. NaN = hra udaj neposlala.
+    class Snap
+    {
+        public bool Actor, Ship, Seated, Landed, Armistice, ShieldGen, InGame; public string Class = "", Name = "", Place = "", Dest = "", Contract = "", Objective = "";
+        public GearState Gear; public int Nav, Q, OpMode, Crime, ObjDone, ObjTotal, Decoy, Noise; public long Uec;
+        public double Speed, H2 = double.NaN, QFuel = double.NaN, Alt = double.NaN, Radar = double.NaN, Shield = double.NaN, Hull = double.NaN, Spool, Calib, Eta = double.NaN, Dist = double.NaN;
+        public double Health = double.NaN, Oxygen = double.NaN, Hunger = double.NaN, Thirst = double.NaN, Temp = double.NaN, Outside = double.NaN;
+
+        static double Ratio(Pb p, int field)
+        {
+            Pb g = p.Sub(field); if (g == null) return double.NaN;
+            double max = g.Num(2, 0); return max <= 0 ? double.NaN : g.Num(1, 0) / max;
+        }
+        static double Real(double v) { return double.IsNaN(v) || double.IsInfinity(v) || Math.Abs(v) > 1e30 ? double.NaN : v; }
+
+        public static Snap Read(Pb ship, Pb actor, Pb weapons, Pb game)
+        {
+            var s = new Snap(); const double N = double.NaN;
+            if (game != null) s.InGame = game.Int(1) == 3;
+            if (ship != null)
+            {
+                s.Ship = true; s.Class = ship.Str(2); s.Name = s.Class.Replace('_', ' ');
+                Pb fl = ship.Sub(8), st = fl == null ? null : fl.Sub(1), ins = fl == null ? null : fl.Sub(3);
+                if (st != null) { s.Landed = st.Int(1) != 0; s.Gear = (GearState)st.Int(2); }
+                if (ins != null) { s.Speed = ins.Num(1, 0); s.H2 = Real(ins.Num(2, 0)); s.QFuel = Real(ins.Num(3, N)); if (s.H2 == 0) s.H2 = N; if (s.QFuel == 0) s.QFuel = N; /* pri vypnutych motorech hra posila nulu */ s.Alt = Real(ins.Num(6, N)); s.Radar = Real(ins.Num(7, N)); }
+                Pb pw = ship.Sub(9); if (pw != null) s.ShieldGen = pw.Int(8) != 0;
+                Pb sh = ship.Sub(10); if (sh != null) s.Shield = Real(sh.Num(1, 0));
+                s.Hull = Real(ship.Num(11, N));
+                Pb mm = ship.Sub(12); if (mm != null) s.Nav = (int)mm.Int(1);
+                Pb q = ship.Sub(13);
+                if (q != null)
+                {
+                    s.Q = (int)q.Int(1); s.Spool = q.Num(2, 0); s.Calib = q.Num(3, 0); s.Eta = Real(q.Num(5, N)); s.Dist = Real(q.Num(6, N));
+                    Pb d = q.Sub(4); if (d != null) s.Dest = d.Str(2);
+                }
+            }
+            if (actor != null)
+            {
+                Pb v = actor.Sub(1), a = actor.Sub(2), env = actor.Sub(3);
+                if (v != null)
+                {
+                    s.Health = Ratio(v, 1); s.Oxygen = Ratio(v, 2); s.Hunger = Ratio(v, 3); s.Thirst = Ratio(v, 4);
+                    Pb t = v.Sub(5); if (t != null) s.Temp = Real(t.Num(1, N));
+                }
+                if (env != null) s.Outside = Real(env.Num(1, N));
+                if (a != null)
+                {
+                    s.Actor = true; s.Seated = a.Int(1) == 3; s.Uec = a.Int(4); s.OpMode = (int)a.Int(5); s.Crime = (int)a.Int(8);
+                    Pb loc = a.Sub(6);
+                    if (loc != null)
+                    {
+                        s.Armistice = loc.Int(3) != 0; var names = new List<string>();
+                        foreach (var h in loc.All(1)) { string n = h.Str(2); if (n != "" && !names.Contains(n)) names.Add(n); }
+                        s.Place = string.Join(" › ", names.ToArray());
+                    }
+                    Pb c = a.Sub(7), de = c == null ? null : c.Sub(2);
+                    if (de != null)
+                    {
+                        s.Contract = de.Str(2); s.ObjDone = (int)de.Int(5); s.ObjTotal = (int)de.Int(6);
+                        Pb o = de.Sub(4); if (o != null) s.Objective = o.Str(1);
+                    }
+                }
+            }
+            if (weapons != null) foreach (var c in weapons.All(5)) { if (c.Int(1) == 1) s.Decoy = (int)c.Int(2); else if (c.Int(1) == 2) s.Noise = (int)c.Int(2); }
+            return s;
+        }
+        public string ModeText { get { return Nav == 1 ? "NAV" : Nav == 2 ? "SCM" : Nav == 3 ? "STEALTH" : "–"; } }
+    }
+
+    // ---------- Palubni hlas ----------
+    class Callouts
+    {
+        public event Action<string, string> Say; // id vety, cesky text do vypisu
+        public bool ShipOn = true, CrewOn = true;
+        // ve vychozim stavu anglicky, uzivatel je muze zmenit v nastaveni.ini
+        public static readonly string[] Phrases = {
+            "touchdown", "Touchdown", "liftoff", "Lift off", "qfuel", "Quantum fuel low", "h2", "Hydrogen fuel low", "shields", "Shields down",
+            "hull50", "Hull damage", "hull25", "Hull critical", "armin", "Entering armistice zone", "armout", "Leaving armistice zone",
+            "qready", "Quantum drive ready", "arrive", "Arriving in ten seconds", "qdone", "Quantum travel complete", "toolow", "Too low. Terrain", "pullup", "Pull up. Pull up", "gearup", "Landing gear not down",
+            "crime", "Crime stat increased", "objective", "Objective complete", "food", "Food level low", "water", "Hydration low", "oxygen", "Oxygen low", "hot", "Body temperature high", "cold", "Body temperature low",
+            "refinery", "Refinery order complete", "ck.power", "Power", "ck.engines", "Engines", "ck.shields", "Shields", "ck.lights", "Lights", "ck.gear", "Landing gear down", "ck.radar", "Radar", "ck.fuel", "Fuel",
+            "ck.ok", "Check", "ck.begin", "Before takeoff checklist", "ck.end", "Checklist complete. Ready for departure" };
+
+        // jen varovani, ne bezna hlaseni (vzlet, skok, ukol...); k nim oranzove problikne kontrolka N
+        static readonly HashSet<string> warnings = new HashSet<string> { "qfuel", "h2", "shields", "hull50", "hull25", "toolow", "pullup", "gearup", "crime", "food", "water", "oxygen", "hot", "cold" };
+        public static bool IsWarning(string id) { return warnings.Contains(id); }
+        // trikrat probliknout; null = konec
+        public static bool? WarnLight(double ms) { return ms < 0 || ms >= 1200 ? (bool?)null : (int)(ms / 200) % 2 == 0; }
+
+        // Stity na nule: od hlaseni, dokud se nezacnou nabijet. Trup: 0 v poradku, 1 pod 50 %, 2 pod 25 %.
+        bool shieldLatch; public bool ShieldsDown { get; private set; } public int HullLevel { get; private set; } DateTime hullAgain = DateTime.MinValue;
+        // vsechny tri stridave oranzove a cervene
+        public static byte ShieldLight(DateTime now) { return (byte)(Phase(now, 250) ? 63 : 56); }
+        // jen L: oranzove, v kritickem stavu cervene a rychleji; ostatni zustavaji
+        public static byte HullLight(byte led, int level, DateTime now) { return level == 0 ? led : (byte)(led & ~18 | (!Phase(now, level == 2 ? 200 : 400) ? 0 : level == 2 ? 16 : 18)); }
+        static bool Phase(DateTime now, int ms) { return now.Ticks / (TimeSpan.TicksPerMillisecond * ms) % 2 == 0; }
+        void HullSay() { if (HullLevel == 2) Do("hull25", "Trup v kritickém stavu"); else Do("hull50", "Poškozený trup"); }
+
+        Snap p; DateTime modeAt = DateTime.MinValue, landAt = DateTime.MinValue, zeroShield = DateTime.MinValue, lowAt = DateTime.MinValue, pAt;
+        readonly HashSet<string> told = new HashSet<string>(); double qMax, hMax, oMax, sMax, sink; public const double LowAlt = 100, PullAlt = 40, GearAlt = 20; public Func<string, bool> On = delegate { return true; }; DateTime pullAt = DateTime.MinValue, tooAt = DateTime.MinValue, nearAt = DateTime.MinValue; readonly Dictionary<string, double> floor = new Dictionary<string, double>(); bool gearArmed = true, terrainArmed = true, landed, wasQ;
+
+        void Do(string id, string text) { var h = Say; if (h != null && On(id)) h(id, text); }
+        // jednou pod hranici, znovu az po navratu nad druhou hranici
+        void Low(string id, string text, double v, double low, double high)
+        {
+            if (double.IsNaN(v)) return;
+            if (v > high) told.Remove(id); else if (v < low && told.Add(id)) Do(id, text);
+        }
+        // palivo muze hra poslat jako podil i jako mnozstvi, proto se meri proti nejvyssi videne hodnote
+        public static double Fuel(double v, ref double max) { if (double.IsNaN(v)) return v; max = Math.Max(max, v); return max < 0.05 ? double.NaN : max <= 1.001 ? v : v / max; }
+
+        public void Tick(Snap s, DateTime now)
+        {
+            Snap o = p; double dt = (now - pAt).TotalSeconds; p = s; pAt = now;
+            if (o == null || !s.Ship || !o.Ship || o.Class != s.Class)
+            {
+                qMax = hMax = sMax = sink = 0; landed = s.Landed; landAt = DateTime.MinValue; zeroShield = DateTime.MinValue; modeAt = now; gearArmed = true; terrainArmed = !s.Landed; wasQ = s.Spool >= 0.99;
+                foreach (var id in new[] { "qfuel", "h2" }) told.Remove(id); shieldLatch = ShieldsDown = false; HullLevel = 0; hullAgain = DateTime.MinValue;
+            }
+            else if (ShipOn) Flight(o, s, now, dt);
+            if (o == null || !s.Actor || !o.Actor) return;
+            if (ShipOn)
+            {
+                if (s.Place != "" && o.Place != "" && s.Armistice != o.Armistice) Do(s.Armistice ? "armin" : "armout", s.Armistice ? "Vstup do zóny příměří" : "Konec zóny příměří");
+                if (s.Crime > o.Crime) Do("crime", "CrimeStat stoupl na " + s.Crime);
+                if (s.Contract != "" && s.Contract == o.Contract && s.ObjDone > o.ObjDone) Do("objective", "Úkol splněn: " + s.ObjDone + "/" + s.ObjTotal);
+            }
+            if (CrewOn)
+            {
+                Low("food", "Dochází jídlo", s.Hunger, 0.25, 0.4); Low("water", "Dochází pití", s.Thirst, 0.25, 0.4);
+                if (!double.IsNaN(s.Oxygen)) { oMax = Math.Max(oMax, s.Oxygen); if (oMax > 0.5) Low("oxygen", "Dochází kyslík", s.Oxygen, 0.3, 0.5); }
+                if (s.Temp > 25) { Low("cold", "Podchlazení", s.Temp, 34.5, 35.5); Low("hot", "Přehřátí", -s.Temp, -39.5, -38.5); }
+            }
+        }
+
+        void Flight(Snap o, Snap s, DateTime now, double dt)
+        {
+            if (s.Nav != o.Nav || s.Q != o.Q) modeAt = now;
+            // pristani a vzlet az po vterine stejneho stavu
+            if (s.Landed == landed) landAt = DateTime.MinValue;
+            else if (landAt == DateTime.MinValue) landAt = now;
+            else if ((now - landAt).TotalSeconds >= 1) { landed = s.Landed; landAt = DateTime.MinValue; Do(landed ? "touchdown" : "liftoff", landed ? "Dosednutí" : "Vzlet"); }
+
+            Low("qfuel", "Dochází kvantové palivo", Fuel(s.QFuel, ref qMax), 0.25, 0.35); Low("h2", "Dochází vodík", Fuel(s.H2, ref hMax), 0.2, 0.3);
+            // trup se ohlasi hned a jeste jednou za 10 s, pak uz jen blika L
+            if (s.Hull > 0.7) HullLevel = 0; else if (s.Hull > 0.4 && HullLevel == 2) HullLevel = 1;
+            int lv = s.Hull < 0.25 ? 2 : s.Hull < 0.5 ? 1 : 0;
+            if (lv > HullLevel) { HullLevel = lv; hullAgain = now.AddSeconds(10); HullSay(); }
+            else if (hullAgain != DateTime.MinValue && now >= hullAgain) { hullAgain = DateTime.MinValue; if (HullLevel > 0) HullSay(); }
+
+            // stity: v NAV a pri skoku je hra vypina sama, to neni poplach
+            if (!double.IsNaN(s.Shield)) sMax = Math.Max(sMax, s.Shield);
+            if (s.Nav != 2 || !s.ShieldGen || s.Q == 4 || (now - modeAt).TotalSeconds < 8) { sMax = 0; zeroShield = DateTime.MinValue; shieldLatch = false; }
+            else if (sMax > 0.2 && s.Shield < 0.02) { if (zeroShield == DateTime.MinValue) zeroShield = now; else if ((now - zeroShield).TotalSeconds >= 0.5) { sMax = 0; shieldLatch = true; Do("shields", "Štíty jsou dole"); } }
+            else zeroShield = DateTime.MinValue;
+            if (s.Shield > 0.2) shieldLatch = false; ShieldsDown = shieldLatch && s.Shield < 0.02; // pod palbou muzou zase spadnout, pak se blika dal
+
+            // kvantovy skok
+            bool q = s.Spool >= 0.99; if (q && !wasQ && s.Q != 4) Do("qready", "Kvantový pohon nabitý"); if (q || s.Spool < 0.5) wasQ = q;
+            if (s.Q == 4) { if (!double.IsNaN(s.Eta) && s.Eta > 30) told.Remove("arrive"); if (s.Eta <= 10 && s.Eta > 1 && o.Eta > s.Eta && told.Add("arrive")) Do("arrive", "Přílet za 10 sekund"); }
+            else if (o.Q == 4) { told.Remove("arrive"); Do("qdone", "Skok dokončen"); }
+
+            // zem: rychlost klesani pocitam z radarove vysky, at nezalezi na znamenku pristroje
+            if (dt > 0.01 && dt < 1 && !double.IsNaN(s.Radar) && !double.IsNaN(o.Radar) && s.Q != 4)
+            {
+                sink = sink * 0.6 + (o.Radar - s.Radar) / dt * 0.4;
+                // hra meri od stredu lodi: vyska po pristani je nula pro danou lod
+                if (s.Landed && s.Radar < 60) floor[s.Class] = s.Radar;
+                double zero, h = s.Radar - (floor.TryGetValue(s.Class, out zero) ? zero : 0);
+                // po vzletu ticho, dokud lod nevystoupa nebo se nerozleti vodorovne; pak jen nizko, za letu a s podvozkem uvnitr
+                if (s.Landed) terrainArmed = false; else if (h > LowAlt + 5 || s.Speed > 40 && sink > -1) terrainArmed = true;
+                if (h > LowAlt + 5 && (now - tooAt).TotalSeconds >= 10) tooAt = DateTime.MinValue;
+                bool near = terrainArmed && !s.Landed && s.Radar > 0 && h < LowAlt && s.Gear == GearState.Retracted;
+                if (near && On("pullup") && h <= PullAlt && sink > 6 && (now - pullAt).TotalSeconds >= 4) { pullAt = tooAt = now; Do("pullup", "PULL UP – klesáš, " + Math.Max(0, (int)h) + " m nad zemí"); }
+                else if (near && s.Speed > 15 && sink > -1) { if (nearAt == DateTime.MinValue) nearAt = now; if ((now - nearAt).TotalSeconds >= 0.4 && (now - tooAt).TotalSeconds >= 30) { tooAt = now; Do("toolow", "NÍZKO – " + Math.Max(0, (int)h) + " m nad zemí"); } }
+                else nearAt = DateTime.MinValue;
+                if (s.Radar > 200) gearArmed = true;
+                bool low = gearArmed && !s.Landed && s.Radar > 0 && h < GearAlt && s.Speed <= 15 && sink > 0.5 && s.Gear == GearState.Retracted && s.OpMode != 6 && s.OpMode != 7 && s.OpMode != 11;
+                if (!low) lowAt = DateTime.MinValue; else if (lowAt == DateTime.MinValue) lowAt = now;
+                else if ((now - lowAt).TotalSeconds >= 2) { gearArmed = false; Do("gearup", "Podvozek není venku"); }
+            }
+            else sink = 0;
+        }
+    }
+
+    // ---------- Predletovy checklist ----------
+    class Checklist
+    {
+        public class Item { public string Id, Text; public Func<bool?> Done; } // null = lod ani panel to neumi, preskoci se
+        public event Action<string> Say; public event Action Changed;
+        public readonly List<Item> Items = new List<Item>(); public int At = -1; public bool Finished;
+        DateTime spoken, okAt; bool acked;
+        public bool Running { get { return At >= 0; } }
+        void Voice(string id) { var h = Say; if (h != null) h(id); }
+        void Change() { var h = Changed; if (h != null) h(); }
+        public void Start(DateTime now) { At = 0; Finished = false; acked = true; okAt = now.AddSeconds(1.6); Voice("ck.begin"); At = -2; Change(); }
+        public void Stop() { At = -1; Change(); }
+        public bool Active { get { return At != -1; } }
+        public string Text { get { return Finished && At == -1 ? "Checklist hotový, můžeš letět." : At == -1 ? "Checklist neběží." : At == -2 ? "Začínám…" : "Zkontroluj: " + Items[At].Text; } }
+        void Next(DateTime now)
+        {
+            int i = At == -2 ? 0 : At + 1;
+            while (i < Items.Count && Items[i].Done() == null) i++;
+            if (i >= Items.Count) { At = -1; Finished = true; Voice("ck.end"); }
+            else { At = i; acked = false; spoken = now; Voice(Items[i].Id); }
+            Change();
+        }
+        public void Tick(DateTime now)
+        {
+            if (At == -1) return;
+            if (acked) { if (now >= okAt) Next(now); return; }
+            bool? d = Items[At].Done();
+            if (d == null) { Next(now); return; }
+            if (d == true && (now - spoken).TotalSeconds >= 1.1) { acked = true; okAt = now.AddSeconds(0.9); Voice("ck.ok"); }
+            else if (d == false && (now - spoken).TotalSeconds >= 12) { spoken = now; Voice(Items[At].Id); }
+        }
+    }
+
+    // ---------- Kontrolky pri skoku ----------
+    static class JumpLeds
+    {
+        // null = nic zvlastniho, plati podvozek. Bity: N 1, L 2, R 4 zelena; oranzova = + stejne bity << 3
+        public static byte? Get(Snap s, DateTime now)
+        {
+            if (!s.Ship || s.Gear == GearState.Deployed || s.Gear == GearState.Deploying || s.Gear == GearState.Retracting) return null;
+            byte[] step = { 0, 2, 3, 7 };
+            if (s.Q == 4) return (byte)new[] { 2, 1, 4, 0 }[now.Ticks / (TimeSpan.TicksPerMillisecond * 180) % 4]; // za letu bezici svetlo
+            if (s.OpMode != 8 || s.Q == 5) return null;
+            if (s.Spool < 0.99) { int g = step[Math.Min(3, (int)(s.Spool * 3) + (s.Spool > 0.02 ? 1 : 0))]; return (byte)(g | g << 3); }
+            int c = s.Calib >= 0.99 ? 7 : step[Math.Min(2, (int)(s.Calib * 3))];
+            return (byte)(c | (7 & ~c) << 3 | (7 & ~c)); // co jeste neni zamerene, zustava oranzove
+        }
+    }
+
+    // Zkouska samotnych kontrolek (bez zvuku a bez povelu do hry)
+    static class LedDemo
+    {
+        public static readonly string[] Items = { "", "Zkouška kontrolek…", "jump", "Kvantový skok celý", "charge", "Nabíjení quanta", "calib", "Zaměřování quanta", "fly", "Let quantem",
+            "shield", "Štíty dole", "hull", "Poškozený trup", "caution", "Běžné varování", "lock", "Zaměření (lock)", "missile", "Raketa", "down", "Podvozek venku", "move", "Podvozek se hýbe", "warn", "Podvozek nesouhlasí", "red", "Všechny červené" };
+        static bool Blink(DateTime now, int ms) { return now.Ticks / (TimeSpan.TicksPerMillisecond * ms) % 2 == 0; }
+        // null = konec zkousky
+        public static byte? Get(string id, double t, DateTime now)
+        {
+            if (id == "jump") { if (t < 4) id = "charge"; else if (t < 8) { id = "calib"; t -= 4; } else { id = "fly"; t -= 8; } }
+            if (t >= (id == "lock" || id == "caution" ? 1.5 : 4)) return null;
+            var s = new Snap { Ship = true, OpMode = 8, Gear = GearState.Retracted };
+            if (id == "charge") { s.Spool = Math.Min(0.98, t / 4); return JumpLeds.Get(s, now); }
+            if (id == "calib") { s.Spool = 1; s.Calib = t / 3.5; return JumpLeds.Get(s, now); }
+            if (id == "fly") { s.Q = 4; return JumpLeds.Get(s, now); }
+            if (id == "shield") return Callouts.ShieldLight(now);
+            if (id == "hull") return Callouts.HullLight(0, t < 2 ? 1 : 2, now);
+            if (id == "missile") return (byte)(Blink(now, 200) ? 56 : 0);
+            if (id == "warn") return t >= 2.06 ? (byte?)null : (byte)(Sound.GearLight(t * 1000) ? 63 : 0);
+            return (byte)(id == "down" ? 7 : id == "move" ? 63 : id == "red" ? 56 : 0);
+        }
+    }
+
+    // Obrazek tri kontrolek podvozku tak, jak prave sviti na panelu
+    class LedView : Control
+    {
+        int bits;
+        public int Bits { get { return bits; } set { if (bits != value) { bits = value; Invalidate(); } } }
+        public LedView() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); }
+        // bit: N 1, L 2, R 4 zelena; << 3 cervena; obe = oranzova
+        public static string Name(int bits, int led) { bool g = (bits & led) != 0, r = (bits & led << 3) != 0; return g && r ? "oranzova" : g ? "zelena" : r ? "cervena" : "zhasnuta"; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.Clear(Theme.Back); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            string[] text = { "L", "N", "R" }; int[] led = { 2, 1, 4 };
+            for (int i = 0; i < 3; i++)
+            {
+                string n = Name(bits, led[i]); Color c = n == "zelena" ? Color.FromArgb(70, 220, 95) : n == "cervena" ? Color.FromArgb(255, 60, 50) : n == "oranzova" ? Color.FromArgb(255, 160, 30) : Color.FromArgb(48, 51, 56);
+                int x = 8 + i * 34, y = i == 1 ? 3 : 15; // N nahore uprostred jako na panelu
+                if (n != "zhasnuta") using (var halo = new SolidBrush(Color.FromArgb(60, c))) g.FillEllipse(halo, x - 3, y - 3, 24, 24);
+                using (var b = new SolidBrush(c)) g.FillEllipse(b, x, y, 18, 18);
+                TextRenderer.DrawText(g, text[i], Font, new Rectangle(x - 4, y, 26, 18), n == "zhasnuta" ? Theme.Dim : Color.Black, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
+        }
+    }
+
+    // ---------- Lodni denik ----------
+    class Diary
+    {
+        public static string FilePath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "denik.csv"); } }
+        public string Target = FilePath; public bool On = true;
+        public long Earned, Spent; public int Jumps, Landings; public TimeSpan Played;
+        Snap p; DateTime last, moneyAt; long money, pending; bool known, landed; string from = "";
+        public double PerHour { get { return Played.TotalMinutes < 5 ? double.NaN : (Earned - Spent) / Played.TotalHours; } }
+        void Row(DateTime now, string what, Snap s, string note)
+        {
+            if (!On) return;
+            try
+            {
+                bool isNew = !File.Exists(Target);
+                using (var w = new StreamWriter(Target, true, new UTF8Encoding(isNew)))
+                {
+                    if (isNew) w.WriteLine("Čas;Událost;Loď;Místo;Zůstatek aUEC;Poznámka");
+                    var f = new[] { now.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), what, s.Name, s.Place, s.Uec > 0 ? s.Uec.ToString(CultureInfo.InvariantCulture) : "", note };
+                    for (int i = 0; i < f.Length; i++) f[i] = "\"" + f[i].Replace("\"", "\"\"") + "\"";
+                    w.WriteLine(string.Join(";", f));
+                }
+            }
+            catch (IOException) { } // otevreny v Excelu
+            catch (UnauthorizedAccessException) { }
+        }
+        public void Death(DateTime now, Snap s) { Row(now, "Smrt", s, ""); }
+        public void Tick(Snap s, DateTime now)
+        {
+            Snap o = p; p = s;
+            if (s.Actor && last != DateTime.MinValue && (now - last).TotalSeconds < 5) Played += now - last;
+            last = s.Actor ? now : DateTime.MinValue;
+            if (s.Actor && s.Uec > 0)
+            {
+                if (!known) { known = true; money = s.Uec; }
+                else if (s.Uec != money + pending) { pending = s.Uec - money; moneyAt = now; }
+                else if (pending != 0 && (now - moneyAt).TotalSeconds >= 2)
+                {
+                    if (pending > 0) Earned += pending; else Spent -= pending;
+                    Row(now, pending > 0 ? "Příjem" : "Výdaj", s, pending.ToString("+0;-0", CultureInfo.InvariantCulture)); money = s.Uec; pending = 0;
+                }
+            }
+            if (!s.Ship) return;
+            if (o == null || !o.Ship || o.Class != s.Class) { landed = s.Landed; Row(now, "Nástup do lodi", s, ""); return; }
+            if (s.Q == 4 && o.Q != 4) from = o.Place;
+            if (s.Q != 4 && o.Q == 4) { Jumps++; Row(now, "Kvantový skok", s, (from == "" ? "" : "z " + from + " ") + (o.Dest == "" ? "" : "do " + o.Dest)); }
+            if (s.Landed != landed) { landed = s.Landed; if (landed) Landings++; Row(now, landed ? "Přistání" : "Vzlet", s, ""); }
+        }
+    }
+
+    // ---------- Signatury ----------
+    static class Signatures
+    {
+        // zaklad jednoho kamene, shodne ve dvou komunitnich databazich (prosinec 2026)
+        static readonly object[] table = { "Quantainium", 3170, "Stileron", 3185, "Savrilium", 3200, "Ouratite", 3370, "Riccite", 3385, "Lindinium", 3400, "Beryl", 3540, "Taranite", 3555, "Borase", 3570, "Gold", 3585,
+            "Bexalite", 3600, "Laranite", 3825, "Aslarite", 3840, "Titanium", 3855, "Tungsten", 3870, "Agricium", 3885, "Torite", 3900, "Hephaestanite", 4180, "Tin", 4195, "Quartz", 4210, "Corundum", 4225, "Copper", 4240,
+            "Silicon", 4255, "Iron", 4270, "Aluminum", 4285, "Ice", 4300, "drahokamy pro ruční těžbu", 3000, "ložisko pro ROC", 4000 };
+        public static string Find(int v)
+        {
+            if (v < 1000 || v > 200000) return "Zadej číslo ze skeneru, třeba 3185.";
+            var hit = new List<string>(); string near = ""; double best = 0.004;
+            for (int i = 0; i < table.Length; i += 2)
+                for (int n = 1; n <= 25; n++)
+                {
+                    int want = (int)table[i + 1] * n; string t = table[i] + ", " + n + (n == 1 ? " kámen" : n < 5 ? " kameny" : " kamenů");
+                    if (want == v) { int at = 0; hit.Insert(n < 7 ? at : hit.Count, t); }
+                    else if (Math.Abs(want - v) / (double)v < best && n <= 12) { best = Math.Abs(want - v) / (double)v; near = t + " (" + want + ")"; }
+                }
+            return hit.Count > 0 ? string.Join(" nebo ", hit.ToArray()) : near != "" ? "Přesně nic. Nejblíž: " + near : "Tohle číslo žádné rudě neodpovídá.";
+        }
+    }
+
+    // ---------- Casovace rafinerie ----------
+    class Timers
+    {
+        public class T { public int Id; public string Name; public DateTime End; public bool Told; }
+        public readonly List<T> All = new List<T>(); public event Action<T> Due; int next = 1; readonly string path;
+        public Timers(string p)
+        {
+            path = p; if (p == null || !File.Exists(p)) return;
+            foreach (var l in File.ReadAllLines(p, Encoding.UTF8))
+            {
+                var f = l.Split(new[] { '|' }, 3); long t;
+                if (f.Length == 3 && long.TryParse(f[0], out t) && t > 0 && t < DateTime.MaxValue.Ticks) All.Add(new T { Id = next++, End = new DateTime(t, DateTimeKind.Utc), Told = f[1] == "1", Name = f[2] });
+            }
+        }
+        void Save()
+        {
+            if (path == null) return;
+            var l = new List<string>(); foreach (var t in All) l.Add(t.End.Ticks + "|" + (t.Told ? "1" : "0") + "|" + t.Name);
+            try { Directory.CreateDirectory(Path.GetDirectoryName(path)); File.WriteAllLines(path, l.ToArray(), Encoding.UTF8); } catch (IOException) { }
+        }
+        // "1:30" = hodiny:minuty, "45" = minuty
+        public static int Minutes(string s)
+        {
+            var p = (s ?? "").Trim().Split(new[] { ':' }); int h, m;
+            if (p.Length == 1 && int.TryParse(p[0], out m) && m > 0 && m <= 20000) return m;
+            if (p.Length == 2 && int.TryParse(p[0], out h) && int.TryParse(p[1], out m) && h >= 0 && h <= 300 && m >= 0 && m < 60 && h * 60 + m > 0) return h * 60 + m;
+            return 0;
+        }
+        public void Add(string name, int minutes, DateTime now)
+        {
+            name = (name ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim(); if (name == "") name = "Rafinerie"; if (name.Length > 60) name = name.Substring(0, 60);
+            lock (All) { if (All.Count >= 50) return; All.Add(new T { Id = next++, Name = name, End = now.AddMinutes(minutes) }); All.Sort((a, b) => a.End.CompareTo(b.End)); Save(); }
+        }
+        public void Remove(int id) { lock (All) { All.RemoveAll(t => t.Id == id); Save(); } }
+        public void Tick(DateTime now)
+        {
+            var due = new List<T>();
+            lock (All) { foreach (var t in All) if (!t.Told && t.End <= now) { t.Told = true; due.Add(t); } if (due.Count > 0) Save(); }
+            foreach (var t in due) { var h = Due; if (h != null) h(t); }
+        }
+        public static string Left(T t, DateTime now) { var d = t.End - now; return d <= TimeSpan.Zero ? "hotovo" : d.TotalHours >= 1 ? (int)d.TotalHours + " h " + d.Minutes + " min" : d.Minutes + " min " + d.Seconds + " s"; }
+    }
+
+    // ---------- Druha obrazovka: maly web jen pro cteni stavu ----------
+    class WebScreen
+    {
+        public const int Port = 8377; public string Key; public Func<string> Data; public Action<string, Dictionary<string, string>> Command; public Func<string, Dictionary<string, string>, string> Act;
+        TcpListener srv; public int Listening;
+        public static string NewKey() { var b = new byte[9]; using (var r = RandomNumberGenerator.Create()) r.GetBytes(b); return Convert.ToBase64String(b).Replace('+', 'a').Replace('/', 'b'); }
+        public string Url(bool lan) { return "http://" + (lan ? LanIp() : "127.0.0.1") + ":" + Listening + "/?k=" + Key; }
+        static string LanIp()
+        {
+            try
+            {
+                foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    var ip = n.GetIPProperties(); bool gw = false; foreach (var g in ip.GatewayAddresses) if (g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)) gw = true;
+                    if (gw) foreach (var u in ip.UnicastAddresses) if (u.Address.AddressFamily == AddressFamily.InterNetwork) return u.Address.ToString();
+                }
+            }
+            catch (NetworkInformationException) { }
+            return "127.0.0.1";
+        }
+        public void Start(bool lan, int port)
+        {
+            Stop(); var l = new TcpListener(lan ? IPAddress.Any : IPAddress.Loopback, port); l.Start(); srv = l; Listening = ((IPEndPoint)l.LocalEndpoint).Port;
+            new Thread(delegate() { while (srv == l) { try { var c = l.AcceptTcpClient(); ThreadPool.QueueUserWorkItem(delegate { Serve(c); }); } catch (SocketException) { } catch (InvalidOperationException) { return; } } }) { IsBackground = true }.Start();
+        }
+        public void Stop() { var l = srv; srv = null; if (l != null) l.Stop(); }
+
+        void Serve(TcpClient c)
+        {
+            try
+            {
+                using (c)
+                {
+                    c.ReceiveTimeout = c.SendTimeout = 3000; var ns = c.GetStream(); var sb = new StringBuilder(); var buf = new byte[2048];
+                    while (sb.Length < 8192 && sb.ToString().IndexOf("\r\n\r\n", StringComparison.Ordinal) < 0) { int n = ns.Read(buf, 0, buf.Length); if (n <= 0) return; sb.Append(Encoding.ASCII.GetString(buf, 0, n)); }
+                    var line = sb.ToString().Split(new[] { '\r' })[0].Split(new[] { ' ' }); if (line.Length < 2) return;
+                    int q = line[1].IndexOf('?'); string path = q < 0 ? line[1] : line[1].Substring(0, q); var a = new Dictionary<string, string>();
+                    if (q >= 0) foreach (var kv in line[1].Substring(q + 1).Split(new[] { '&' })) { int e = kv.IndexOf('='); if (e > 0) a[kv.Substring(0, e)] = Uri.UnescapeDataString(kv.Substring(e + 1).Replace('+', ' ')); }
+                    string k; string type = "text/plain", body = "Chybí klíč. Otevři adresu z McFlightBuddy celou, včetně ?k=..."; int code = 403;
+                    byte[] pic = line[0] == "GET" && (path == "/icon.png" || path == "/favicon.ico") ? Program.Data("ikona.png") : null; // ikona neni tajna, klic nepotrebuje
+                    if (pic != null) { code = 200; type = "image/png"; }
+                    else if (a.TryGetValue("k", out k) && k == Key)
+                    {
+                        code = 200;
+                        if (path == "/" && line[0] == "GET") { type = "text/html"; body = Page; }
+                        else if (path == "/data" && line[0] == "GET") { type = "application/json"; body = Data(); }
+                        else if (path == "/sig" && line[0] == "GET") { int v; string t; a.TryGetValue("v", out t); int.TryParse((t ?? "").Replace(" ", "").Replace(",", ""), out v); body = Signatures.Find(v); }
+                        else if (line[0] == "POST" && (path == "/checklist" || path == "/timer" || path == "/timerdel")) { Command(path, a); body = "ok"; }
+                        else if (line[0] == "POST" && (path == "/pip" || path == "/power" || path == "/mfd" || path == "/sw") && Act != null) try { body = Act(path, a); } catch (Exception ex) { Program.Trace("tablet: " + ex); body = "Povel se nepovedl."; }
+                        else { code = 404; body = "Nenalezeno"; }
+                    }
+                    var by = pic ?? Encoding.UTF8.GetBytes(body);
+                    var h = Encoding.ASCII.GetBytes("HTTP/1.1 " + code + (code == 200 ? " OK" : " Error") + "\r\nContent-Type: " + type + (pic == null ? "; charset=utf-8" : "") + "\r\nContent-Length: " + by.Length + "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n");
+                    ns.Write(h, 0, h.Length); ns.Write(by, 0, by.Length);
+                }
+            }
+            catch (IOException) { } catch (SocketException) { } catch (ObjectDisposedException) { } catch (UriFormatException) { }
+        }
+
+        public static string J(string s)
+        {
+            var o = new StringBuilder("\""); foreach (char c in s ?? "") { if (c == '"' || c == '\\') o.Append('\\').Append(c); else if (c < 32) o.Append(' '); else o.Append(c); }
+            return o.Append('"').ToString();
+        }
+        public static string J(double d) { return double.IsNaN(d) || double.IsInfinity(d) ? "null" : d.ToString("0.####", CultureInfo.InvariantCulture); }
+
+        const string Page = @"<!doctype html><html lang='cs'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>McFlightBuddy</title><link rel='icon' type='image/png' href='/icon.png'><link rel='apple-touch-icon' href='/icon.png'><style>
+:root{color-scheme:dark}*{box-sizing:border-box}html{font-size:17px}body{margin:0;background:#0f1214;color:#dfe5e2;font:1rem/1.4 'Segoe UI',system-ui,sans-serif;height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column;gap:.5rem;padding:max(.6rem,env(safe-area-inset-top)) max(.6rem,env(safe-area-inset-right)) max(.4rem,env(safe-area-inset-bottom)) max(.6rem,env(safe-area-inset-left))}
+header{display:flex;gap:.4rem 1rem;align-items:baseline;flex-wrap:wrap}header button{padding:.35rem .7rem}h1{font-size:1.4rem;margin:0;font-weight:600}#mode{font-size:1.4rem;font-weight:700;color:#f0be3c}#place{color:#8f9a95;flex:1 1 6rem;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+main{flex:1;min-height:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;gap:.6rem}main::-webkit-scrollbar{display:none}.kr{flex:0 0 100%;min-width:0;scroll-snap-align:center;scroll-snap-stop:always;display:grid;grid-template:repeat(12,minmax(0,1fr))/repeat(12,minmax(0,1fr));gap:.3rem;position:relative}.sl{min-width:0;min-height:0;margin:.12rem;display:flex}
+section{flex:1;background:#191e20;border-radius:6px;padding:.6rem .8rem;min-width:0;position:relative;overflow:auto;scrollbar-width:thin}.ed .sl{outline:2px dashed #55636b;outline-offset:-2px;border-radius:6px}.ed .sl.hi{outline:3px solid #f0be3c;background:#2c2a1a}.ed section{touch-action:none;cursor:grab;overflow:hidden}.ed section>.in{pointer-events:none;opacity:.5}.ed section.mv{opacity:.35}.hx{display:none}.ed .hx{display:block;position:absolute;right:.3rem;top:.3rem;z-index:2;padding:.25rem .7rem;font-size:1.1rem}
+#gh{position:fixed;z-index:8;pointer-events:none;background:#f0be3c;color:#111;font-weight:700;border-radius:6px;padding:.7rem 1.1rem;transform:translate(-50%,-50%);display:none}#dt{display:flex;justify-content:center;align-items:center;gap:.2rem}#dt button{border:0;background:none;padding:.35rem .55rem;color:#6c7a80;font-size:1rem;line-height:1}#dt .on{color:#f0be3c}#sto{display:none}.ad{flex:1;border:0;background:none;color:#f0be3c;font-size:1.05rem;font-weight:600}#pk{display:none;position:fixed;inset:0;z-index:7;background:rgba(0,0,0,.7);align-items:center;justify-content:center;padding:1rem}#pk>div{background:#191e20;border:1px solid #465055;border-radius:6px;padding:1rem;width:min(100%,34rem);max-height:100%;overflow:auto}#pl{display:grid;grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr));gap:.5rem;margin-bottom:.8rem}#pl button{text-align:left}#pl small{display:block;color:#8f9a95}#pl h3{grid-column:1/-1;margin:.4rem 0 0}.bt{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5rem,1fr));gap:.45rem}.bt button{white-space:pre-line;font-weight:600;background:#141b26;border-color:#3d5a7a}.bt .on{border-color:#6ecd7d;color:#6ecd7d}#ts{display:none;position:fixed;left:50%;bottom:2.6rem;transform:translateX(-50%);z-index:6;background:#f0be3c;color:#111;font-weight:600;border-radius:6px;padding:.5rem 1rem;max-width:90vw}
+.tp{position:relative;width:3.2rem;height:2.3rem;padding:0;background:#0f1214}.tp i{position:absolute;border:1px solid #8f9a95;background:#2b3235;border-radius:2px}.tp.on{border-color:#f0be3c}h2{font-size:.9rem;margin:0 0 .5rem;color:#8f9a95;font-weight:600}h3{font-size:.85rem;margin:0 0 .25rem;color:#8f9a95;font-weight:600}
+.sub{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10.5rem),1fr));gap:.8rem 1.4rem}
+.r{display:flex;justify-content:space-between;gap:.6rem;font-variant-numeric:tabular-nums}.r b{font-weight:600;text-align:right;white-space:nowrap}.b{height:.5rem;background:#2b3235;border-radius:4px;margin:.2rem 0 .6rem;overflow:hidden}.b i{display:block;height:100%;background:#6ecd7d}.b i.l{background:#f0be3c}.b i.c{background:#f5605a}
+.big{font-size:1.9rem;font-weight:700;font-variant-numeric:tabular-nums}#al{display:none;padding:.9rem;border-radius:6px;font-size:1.5rem;font-weight:700;background:#c4312b;color:#fff;text-align:center}
+input{background:#0f1214;color:inherit;border:1px solid #465055;border-radius:4px;padding:.55rem;font:inherit;min-width:0;width:100%}button{background:#2b3235;color:inherit;border:1px solid #465055;border-radius:4px;padding:.55rem .85rem;font:inherit;cursor:pointer;touch-action:manipulation}button:focus-visible,input:focus-visible{outline:2px solid #f0be3c}button:active{background:#465055}
+form{display:flex;gap:.5rem;margin-top:.5rem}ul{list-style:none;margin:0;padding:0}li{padding:.2rem 0}#ck li.d{color:#6ecd7d}#ck li.a{color:#f0be3c;font-weight:700}#lg li{color:#aab4af;font-size:.88rem}hr{border:0;border-top:1px solid #2b3235;margin:.8rem 0}
+.pips{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;text-align:center;user-select:none;-webkit-user-select:none}.pips div{display:flex;flex-direction:column;gap:.35rem;min-width:0}.pips button{padding:.6rem 0;width:100%}.pips button{background:#141b26;border-color:#3d5a7a}.pips .p{font-size:2rem;line-height:1;padding:1.1rem 0;font-weight:600;border:2px solid #7fb4e6;background:linear-gradient(#1f3550,#17263a)}.pips .of .p{border-color:#8a7a2c;background:repeating-linear-gradient(135deg,#1d1c14 0 .8rem,#2b2814 .8rem 1.6rem);color:#f0be3c}.pips button:active{background:#7fb4e6;color:#0b0d12}.pips .t{white-space:pre-line;font-size:.85rem;font-weight:600;overflow:hidden;text-overflow:ellipsis}.pips .t.on{border-color:#6ecd7d;color:#6ecd7d}.pips .t.off{border-color:#f5605a;color:#f5605a}#pm{min-height:1.4rem;color:#f0be3c;margin-top:.4rem}
+#tb{display:none;gap:.4rem;flex-wrap:wrap;align-items:center;padding:.45rem;border:1px solid #f0be3c;border-radius:6px;max-height:42vh;overflow:auto}#tb button{padding:.35rem .7rem}#tb .tp{padding:0}.ed #tb{display:flex}#hid,#tpl{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}
+#mfd{display:none;position:fixed;inset:0;background:#0b0d12;color:#cfe2f3;flex-direction:column;padding:max(.4rem,env(safe-area-inset-top)) max(.5rem,env(safe-area-inset-right)) max(.4rem,env(safe-area-inset-bottom)) max(.5rem,env(safe-area-inset-left));gap:.5rem;user-select:none;-webkit-user-select:none;z-index:5}.mf{overflow:hidden}.mf #mfd{display:flex}.mf #al{position:fixed;z-index:9;left:.5rem;right:.5rem;top:.4rem}
+#mfd button{background:#141b26;border-color:#3d5a7a;color:inherit}#mfd button:active,#mfd .hit{background:#7fb4e6!important;color:#0b0d12!important}#mh{display:flex;align-items:center;gap:.7rem;font-size:.95rem}#mh b{color:#f0be3c}#mi{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#mv{flex:1;min-height:0;display:flex}.pg{display:none;flex:1;min-width:0;min-height:0}.pg.on{display:flex}
+#cw{flex:1;display:flex;gap:.6rem;overflow-x:auto;overscroll-behavior:contain;scroll-snap-type:x proximity}.co{flex:1 0 6.4rem;display:flex;flex-direction:column;gap:.35rem;scroll-snap-align:start;min-height:0}.co button{padding:.45rem 0;font-weight:600}#mfd .co .bg{flex:1;min-height:3.2rem;font-size:2.4rem;line-height:1;touch-action:pan-x;border-width:2px;border-color:#7fb4e6;background:linear-gradient(#1f3550,#17263a)}.co .nm{text-align:center;font-weight:700;padding:.35rem 0;border-radius:4px;background:#1b2634;line-height:1.25}.co .nm small{display:block;font-weight:400;font-size:.8rem}.co.on .nm small{color:#6ecd7d}.co.off .nm small{color:#f5605a}#mfd .co.off .bg{border-color:#8a7a2c;background:repeating-linear-gradient(135deg,#1d1c14 0 .8rem,#2b2814 .8rem 1.6rem);color:#f0be3c}
+#ms{display:flex;flex-direction:column;gap:.35rem;margin-left:.6rem;width:5.2rem}#ms button{flex:1;padding:.2rem;font-size:.85rem;font-weight:600;max-height:4.5rem}#ms .on{border-color:#6ecd7d;color:#6ecd7d}#ms .off{border-color:#f5605a;color:#f5605a}
+.gd{flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5rem),1fr));gap:.6rem;overflow:auto;align-content:start;font-size:1.1rem}.gd .wd{grid-column:1/-1}.gd button{min-height:4rem;font-weight:600;white-space:pre-line}.gd .on{border-color:#6ecd7d;color:#6ecd7d}.pad{display:grid;grid-template-columns:repeat(3,minmax(4rem,7rem));gap:.5rem;justify-content:center}.pad button{min-height:3.8rem;font-size:1.5rem}
+#mn{display:flex;gap:.5rem;align-items:stretch;touch-action:none}#mn button{padding:.6rem 1.3rem;font-size:1.3rem}#mt{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#1b2634;border-radius:4px;font-weight:700;letter-spacing:.06em;padding:.3rem}#mt i{font-style:normal;color:#6f89a3;letter-spacing:.4em;font-size:.7rem}#mm{min-height:1.3rem;text-align:center;color:#f0be3c;font-size:.95rem}
+@media(max-height:430px){.co button{padding:.2rem 0}.co .bg{min-height:2.2rem;font-size:1.7rem}.co .nm{padding:.1rem 0;line-height:1.1}#mn button{padding:.25rem 1.1rem}#mt{padding:.1rem}#mfd{gap:.3rem}}@media(max-width:600px){#mfd .pg:first-child{flex-direction:column}#cw{gap:.45rem}.co{flex-basis:5.9rem}#ms{flex-direction:row;width:auto;margin:.5rem 0 0}#ms button{min-height:3.2rem}}
+</style></head><body><div id='al' role='alert'></div><header><h1 id='ship'>Čekám na hru</h1><span id='mode'></span><span id='place'></span><button id='mb'>Pouze pipy</button><button id='eb'>Upravit UI</button></header>
+<div id='tb'><span id='tpl'></span><button id='kp'>+ Prvek</button><button id='ka'>+ Karta</button><button id='kd'>Smazat kartu</button><span>Text</span><button id='zm' aria-label='Zmenšit text'>A−</button><b id='zv'></b><button id='zp' aria-label='Zvětšit text'>A+</button><button id='rs'>Výchozí</button></div><main></main><div id='dt'></div><div id='gh'></div><div id='sto'>
+<section id='s-lod' data-w='2'><h2>Loď</h2><div class='sub'><div><h3>Let</h3><div class='r'>Rychlost<b id='sp'></b></div><div class='r'>Výška nad terénem<b id='ra'></b></div><div class='r'>Podvozek<b id='ge'></b></div><div class='r'>Klamné cíle / šum<b id='cm'></b></div></div><div><h3>Stav</h3><div id='bars'></div></div><div><h3>Kvantový skok</h3><div id='qd'></div><div class='big' id='qe'></div><div id='qb'></div></div></div></section>
+<section id='s-pip'><h2>Energie</h2><div class='pips' id='pp'></div><button id='pr' style='width:100%;margin-top:.5rem'>Vyrovnat</button><div id='pm' role='status'></div></section>
+<section id='s-pos'><h2>Posádka</h2><div id='crew'></div></section>
+<section id='s-uko'><h2>Úkol</h2><div id='co'></div><div id='ob' style='color:#aab4af'></div></section>
+<section id='s-tez'><h2>Těžba a rafinerie</h2><h3>Signatura kamene</h3><form id='fs'><input id='sv' inputmode='numeric' aria-label='Číslo ze skeneru' placeholder='3185'><button>Určit</button></form><div id='so' style='margin-top:.5rem;font-weight:600'></div><hr><h3>Rafinerie</h3><ul id='ti'></ul><form id='ft'><input id='tn' aria-label='Název' placeholder='Stileron'><input id='tm' aria-label='Doba' placeholder='h:mm' style='max-width:5.5rem'><button>Přidat</button></form></section>
+<section id='s-che'><h2>Předletový checklist</h2><ul id='ck'></ul><form id='fc'><button id='cb'>Spustit</button></form></section>
+<section id='s-den'><h2>Dnešní let</h2><div class='r'>Příjem<b id='ea'></b></div><div class='r'>Výdaje<b id='es'></b></div><div class='r'>Bilance za hodinu<b id='eh'></b></div><div class='r'>Skoky / přistání<b id='jl'></b></div><div class='r'>Zůstatek<b id='ue'></b></div></section>
+<section id='s-hla'><h2>Hlášení</h2><ul id='lg'></ul></section>
+<section id='s-ryc'><h2>Rychlost a výška</h2><div class='big' id='n1'></div><div>nad terénem</div><div class='big' id='n2'></div></section>
+<section id='s-sta'><h2>Štíty a trup</h2><div id='n3'></div></section>
+<section id='s-pal'><h2>Palivo</h2><div id='n4'></div></section>
+<section id='s-sko'><h2>Kvantový skok</h2><div id='n5'></div><div class='big' id='n6'></div><div id='n7'></div></section>
+<section id='s-pre'><h2>Přepínače letu</h2><div class='bt' id='n8'></div></section>
+<section id='s-mfd'><h2>MFD ve hře</h2><div class='bt' id='n9'></div></section>
+<section id='s-sys'><h2>Systémy lodi</h2><ul id='n10'></ul></section>
+<section id='s-hod'><h2>Hodiny</h2><div class='big' id='n11'></div><div id='n12'></div></section></div><div id='pk'><div><h2 id='pt'></h2><div id='pl'></div><button id='pz'>Zavřít</button></div></div><div id='ts' role='status'></div><script>
+var K='k='+encodeURIComponent(new URLSearchParams(location.search).get('k')||''),$=function(i){return document.getElementById(i)},T=function(i,t){$(i).textContent=t},run=false,M=document.querySelector('main'),all=[].slice.call($('sto').children),el=function(t,x,c){var e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+function n(v){return v==null?'–':Math.round(v).toLocaleString('cs')}
+function bars(id,a){var h=$(id);h.textContent='';a.forEach(function(x){if(x[1]==null)return;var p=Math.max(0,Math.min(1,x[1])),r=el('div',x[0],'r');r.appendChild(el('b',Math.round(p*100)+' %'));h.appendChild(r);var o=el('div',null,'b'),i=el('i');i.style.width=p*100+'%';if(!x[2])i.className=p<.2?'c':p<.4?'l':'';o.appendChild(i);h.appendChild(o)});if(!h.firstChild)h.textContent='Hra teď nic neposílá.'}
+function list(id,a,f){var h=$(id);h.textContent='';a.forEach(function(x){var l=el('li');f(l,x);h.appendChild(l)})}
+function post(u){return fetch(u+(u.indexOf('?')<0?'?':'&')+K,{method:'POST'}).then(function(r){tick();return r.text()})}
+function dist(m){return m==null?'':m>1e9?(m/1e9).toFixed(1)+' Gm':m>1e6?(m/1e6).toFixed(1)+' Mm':n(m/1000)+' km'}
+/* pipy: jedno klepnuti = jeden povel */
+var P=[['weapons','Zbraně'],['engine','Motory'],['shields','Štíty']],pt;
+function pip(u){clearTimeout(pt);post(u).then(function(t){T('pm',t);if(navigator.vibrate)navigator.vibrate(t?60:15);pt=setTimeout(function(){T('pm','')},4000)}).catch(function(){T('pm','McFlightBuddy neodpovídá')})}
+P.forEach(function(p){var d=el('div'),b=function(x,c,u,l){var e=el('button',x,c);e.setAttribute('aria-label',p[1]+': '+l);e.onclick=function(){pip(u)};d.appendChild(e);return e},q='/pip?t='+p[0]+'&d=';b('MAX','',q+'max','maximum');b('+','p',q+'increase','přidat');p[2]=b(p[1],'t','/power?t='+p[0],'zapnout nebo vypnout');b('−','p',q+'decrease','ubrat');b('MIN','',q+'min','minimum');$('pp').appendChild(d)});$('pr').onclick=function(){pip('/pip?d=reset')};
+/* rozlozeni: karty (stranky) s pripravenymi poli, zvlast na vysku a na sirku, kazde zarizeni ma svoje */
+var L={};try{L=JSON.parse(localStorage.getItem('pb-ui'))||{}}catch(e){}L.z=L.z||100;L.b=L.b||{};
+function keep(){try{localStorage.setItem('pb-ui',JSON.stringify(L))}catch(e){}}
+/* pole ve dvanactinach: x, y, sirka, vyska */
+var TP=[[[0,0,12,12]],[[0,0,6,12],[6,0,6,12]],[[0,0,12,6],[0,6,12,6]],[[0,0,4,12],[4,0,4,12],[8,0,4,12]],[[0,0,12,4],[0,4,12,4],[0,8,12,4]],[[0,0,6,6],[6,0,6,6],[0,6,6,6],[6,6,6,6]],[[0,0,8,12],[8,0,4,6],[8,6,4,6]],[[0,0,4,6],[0,6,4,6],[4,0,8,12]],[[0,0,12,7],[0,7,6,5],[6,7,6,5]],[[0,0,6,5],[6,0,6,5],[0,5,12,7]],[[0,0,8,6],[0,6,4,6],[4,6,4,6],[8,0,4,12]],[[0,0,4,12],[4,0,4,12],[8,0,4,6],[8,6,4,6]],[[0,0,12,4],[0,4,6,8],[6,4,6,4],[6,8,6,4]],[[0,0,4,6],[4,0,4,6],[8,0,4,6],[0,6,4,6],[4,6,4,6],[8,6,4,6]],[[0,0,6,4],[6,0,6,4],[0,4,6,4],[6,4,6,4],[0,8,6,4],[6,8,6,4]]];
+function side(){return innerWidth>innerHeight?'l':'p'}
+function def(){var a=side()=='l'?(innerHeight<500?[[1,'lod','pip'],[1,'pos','uko'],[1,'tez','che'],[1,'den','hla']]:[[10,'lod','pos','uko','pip'],[11,'tez','che','den','hla']]):innerWidth<600?[[0,'lod'],[0,'pip'],[2,'pos','uko'],[0,'tez'],[0,'che'],[2,'den','hla']]:[[12,'lod','pip','pos','uko'],[5,'tez','che','den','hla']];return a.map(function(x){return{t:x[0],c:x.slice(1).map(function(i){return's-'+i})}})}
+var sd='',B,cp=0,ed=false;
+function put(id,k,i){B.forEach(function(p){p.c=p.c.map(function(x){return x==id?null:x})});B[k].c[i]=id}
+function draw(){sd=side();if(!L.b[sd])L.b[sd]=def();B=L.b[sd];cp=Math.min(cp,B.length-1);all.forEach(function(s){$('sto').appendChild(s)});M.textContent='';
+B.forEach(function(p,k){var d=el('div',null,'kr');TP[p.t].forEach(function(r,i){var q=el('div',null,'sl');q.style.gridArea=(r[1]+1)+'/'+(r[0]+1)+'/span '+r[3]+'/span '+r[2];q.k=k;q.i=i;var s=p.c[i]&&$(p.c[i]);if(s)q.appendChild(s);else if(ed){var z=el('button','+ Přidat prvek','ad');z.onclick=function(){pick(k,i)};q.appendChild(z)}d.appendChild(q)});M.appendChild(d)});
+var t=$('dt');t.textContent='';if(B.length>1){var a=function(x,l,f,c){var z=el('button',x,c);z.setAttribute('aria-label',l);z.onclick=f;t.appendChild(z)};a('‹','Předchozí karta',function(){turn(cp-1)});B.forEach(function(p,k){a('●','Karta '+(k+1),function(){turn(k)},'d')});a('›','Další karta',function(){turn(cp+1)})}
+turn(cp,true);dots();size()}
+function dots(){[].forEach.call(document.querySelectorAll('#dt .d'),function(z,k){z.className='d'+(k==cp?' on':'')});[].forEach.call($('tpl').children,function(z,k){z.classList.toggle('on',B[cp].t==k)})}
+function turn(k,now){k=Math.max(0,Math.min(B.length-1,k));cp=k;var d=M.children[k];if(d)M.scrollTo({left:d.offsetLeft-M.offsetLeft,behavior:now?'instant':'smooth'});dots()}
+var st;M.addEventListener('scroll',function(){clearTimeout(st);st=setTimeout(function(){var k=Math.round(M.scrollLeft/(M.clientWidth+1));if(k!=cp&&B[k]){cp=k;dots()}},90)});
+/* text v poli se zmensi nebo zvetsi tak, aby se veslo vsechno */
+function fitOne(s){var c=s.querySelector('.in');if(!c||!s.clientHeight)return;var g=getComputedStyle(s),h=s.clientHeight-parseFloat(g.paddingTop)-parseFloat(g.paddingBottom),w=s.clientWidth-parseFloat(g.paddingLeft)-parseFloat(g.paddingRight),ok=function(z){c.style.zoom=z;return c.getBoundingClientRect().height<=h+1&&s.scrollWidth<=s.clientWidth+1},a=.5,b=1.45;if(ok(b)){s.fz=b;return}for(var i=0;i<7;i++){var m=(a+b)/2;if(ok(m))a=m;else b=m}c.style.zoom=a;s.fz=a}
+function size(){document.documentElement.style.fontSize=17*L.z/100+'px';T('zv',L.z+' %');all.forEach(function(s){if(s.parentNode!=$('sto'))fitOne(s)})}
+function where(id){var w=-1;B.forEach(function(p,k){if(TP[p.t].some(function(r,i){return p.c[i]==id}))w=k});return w}
+/* nabidka prvku pro prazdne pole; i<0 = prvni volne na karte, jinak nova karta */
+function pick(k,i){var h=$('pl');h.textContent='';T('pt','Přidat prvek na kartu '+(k+1));var add=function(s,note){var z=el('button',s.dataset.n);if(note)z.appendChild(el('small',note));z.onclick=function(){var a=k,n=i;if(n<0)TP[B[a].t].forEach(function(r,m){if(n<0&&!B[a].c[m])n=m});if(n<0){B.splice(a+1,0,{t:0,c:[]});a++;n=0}put(s.id,a,n);cp=a;$('pk').style.display='none';keep();draw()};h.appendChild(z)},
+f=all.filter(function(s){return where(s.id)<0}),o=all.filter(function(s){var w=where(s.id);return w>=0&&(w!=k||i>=0)});if(f.length){h.appendChild(el('h3','Ještě nepoužité'));f.forEach(function(s){add(s)})}if(o.length){h.appendChild(el('h3','Přesunout sem'));o.forEach(function(s){var w=where(s.id);add(s,w==k?'z téhle karty':'z karty '+(w+1))})}$('pk').style.display='flex'}
+$('pz').onclick=function(){$('pk').style.display='none'};$('pk').onclick=function(e){if(e.target==this)this.style.display='none'};$('kp').onclick=function(){pick(cp,-1)};
+TP.forEach(function(t,n){var z=el('button',null,'tp');z.setAttribute('aria-label','Rozvržení '+(n+1)+', počet polí '+t.length);t.forEach(function(r){var i=el('i');i.style.cssText='left:'+(r[0]/12*88+6)+'%;top:'+(r[1]/12*84+8)+'%;width:calc('+r[2]/12*88+'% - 2px);height:calc('+r[3]/12*84+'% - 2px)';z.appendChild(i)});z.onclick=function(){var p=B[cp],o=p.c.filter(function(x){return x}),m=t.length;p.t=n;p.c=o.slice(0,m);var rest=o.slice(m);if(rest.length)B.splice(cp+1,0,{t:rest.length==1?0:rest.length==2?(side()=='l'?1:2):rest.length<5?5:13,c:rest});keep();draw()};$('tpl').appendChild(z)});
+all.forEach(function(s){var d=el('div',null,'in');s.dataset.n=s.querySelector('h2').textContent;while(s.firstChild)d.appendChild(s.firstChild);s.appendChild(d);var x=el('button','×','hx');x.setAttribute('aria-label','Skrýt: '+s.dataset.n);x.onclick=function(){B.forEach(function(p){p.c=p.c.map(function(y){return y==s.id?null:y})});keep();draw()};s.appendChild(x);
+s.addEventListener('pointerdown',function(e){if(!ed||e.target==x||!e.isPrimary)return;e.preventDefault();var G=$('gh'),hit=null,et=0,X=e.clientX,Y=e.clientY,on=false;try{s.setPointerCapture(e.pointerId)}catch(q){}
+var look=function(){G.style.left=X+'px';G.style.top=Y+'px';var t=document.elementFromPoint(X,Y);t=t&&t.closest('.sl');if(t!=hit){if(hit)hit.classList.remove('hi');hit=t;if(hit)hit.classList.add('hi')}},tm=setInterval(function(){if(!on)return;var v=X<26?-1:X>innerWidth-26?1:0;if(!v){et=0;return}if(++et==5){turn(cp+v);et=-4}look()},100);
+var mv=function(v){if(v.pointerId!=e.pointerId)return;X=v.clientX;Y=v.clientY;if(!on){if(Math.abs(X-e.clientX)+Math.abs(Y-e.clientY)<8)return;on=true;G.textContent=s.dataset.n;G.style.display='block';s.classList.add('mv')}look()},up=function(v){if(v.pointerId!=e.pointerId)return;clearInterval(tm);removeEventListener('pointermove',mv);removeEventListener('pointerup',up);removeEventListener('pointercancel',up);G.style.display='none';s.classList.remove('mv');if(hit)hit.classList.remove('hi');
+if(on&&hit&&v.type=='pointerup'&&hit!=s.parentNode){var f=s.parentNode,o=B[hit.k].c[hit.i]||null;B[f.k].c[f.i]=o;B[hit.k].c[hit.i]=s.id;cp=hit.k;keep();draw()}};addEventListener('pointermove',mv);addEventListener('pointerup',up);addEventListener('pointercancel',up)})});
+$('ka').onclick=function(){B.splice(cp+1,0,{t:5,c:[]});cp++;keep();draw()};$('kd').onclick=function(){if(B.length<2){B[0].c=[]}else B.splice(cp,1);keep();draw()};
+$('eb').onclick=function(){ed=!ed;document.body.classList.toggle('ed',ed);T('eb',ed?'Hotovo':'Upravit UI');if(!ed&&B.length>1){L.b[sd]=B.filter(function(p){return p.c.some(function(x){return x})});if(!L.b[sd].length)delete L.b[sd];keep()}draw()};$('zm').onclick=function(){L.z=Math.max(70,L.z-10);keep();size()};$('zp').onclick=function(){L.z=Math.min(200,L.z+10);keep();size()};$('rs').onclick=function(){delete L.b[sd];L.z=100;cp=0;keep();draw()};
+var rt;addEventListener('resize',function(){clearTimeout(rt);rt=setTimeout(function(){if(side()!=sd){cp=0;draw()}else{turn(cp,true);size()}},120)});draw();
+var ver,busy=false;function tick(){if(busy)return;busy=true;fetch('/data?'+K).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){if(ver&&d.ver!=ver&&!ed){location.reload();return}ver=d.ver;
+$('al').style.display=d.alert?'block':'none';T('al',d.alert);T('ship',d.ship||'Nejsi v lodi');T('mode',d.ship?d.mode:'');T('place',(d.place||'')+(d.arm?' (zóna příměří)':''));
+T('sp',d.ship?n(d.speed)+' m/s':'–');T('ra',d.radar==null||!d.ship?'–':n(d.radar)+' m');T('ge',d.gear);T('cm',d.ship?d.decoy+' / '+d.noise:'–');
+bars('bars',d.ship?[['Štíty',d.shield],['Trup',d.hull],['Vodík',d.h2],['Kvantové palivo',d.qf]]:[]);T('qd',d.dest||(d.q==4?'Letíš':'Bez cíle'));T('qe',d.q==4&&d.eta!=null?n(d.eta)+' s  '+dist(d.dist):'');bars('qb',d.ship?[['Nabití',d.spool,1],['Zaměření',d.calib,1]]:[]);
+P.forEach(function(p){var v=d.pw&&d.pw[p[0]];p[2].className='t'+(v==null?'':v?' on':' off');p[2].parentNode.className=v===false?'of':'';p[2].textContent=p[1]+'\n'+(v==null?'–':v?'zapnuto':'vypnuto')});
+mfd(d);extra(d);
+T('co',d.contract||'Žádný sledovaný kontrakt');T('ob',d.objective?d.objective+(d.ot?' ('+d.od+'/'+d.ot+')':''):'');bars('crew',[['Zdraví',d.health],['Kyslík',d.oxygen],['Jídlo',d.hunger],['Pití',d.thirst]]);
+T('ea',n(d.earned)+' aUEC');T('es',n(d.spent)+' aUEC');T('eh',d.perhour==null?'po 5 minutách':n(d.perhour)+' aUEC');T('jl',d.jumps+' / '+d.landings);T('ue',d.uec?n(d.uec)+' aUEC':'–');
+run=d.ckrun;T('cb',run?'Zastavit':'Spustit');list('ck',d.ck,function(l,x){l.textContent=(x[1]=='d'?'✓ ':x[1]=='a'?'▸ ':'')+x[0];l.className=x[1]});
+list('ti',d.timers,function(l,x){l.className='r';l.textContent=x[1];var b=el('b',x[2]+' '),z=el('button','×');z.setAttribute('aria-label','Smazat '+x[1]);z.style.padding='.1rem .55rem';z.onclick=function(){post('/timerdel?id='+x[0])};b.appendChild(z);l.appendChild(b)});
+list('lg',d.log,function(l,x){l.textContent=x});if(!ed&&document.activeElement.tagName!='INPUT')all.forEach(function(s){var c=s.firstChild,q=c.textContent.length+'/'+c.querySelectorAll('*').length;if(s.parentNode!=$('sto')&&s.q!=q){s.q=q;fitOne(s)}})}).catch(function(){T('ship','McFlightBuddy neodpovídá');T('mode','')}).then(function(){busy=false})}
+$('fc').onsubmit=function(e){e.preventDefault();post('/checklist?on='+(run?0:1))};
+$('fs').onsubmit=function(e){e.preventDefault();fetch('/sig?v='+encodeURIComponent($('sv').value.replace(/\s/g,''))+'&'+K).then(function(r){return r.text()}).then(function(t){T('so',t)})};
+$('ft').onsubmit=function(e){e.preventDefault();post('/timer?n='+encodeURIComponent($('tn').value)+'&m='+encodeURIComponent($('tm').value)).then(function(){$('tn').value=$('tm').value=''})};
+/* cela obrazovka ve stylu MFD */
+var V=el('div');V.id='mfd';V.innerHTML=""<div id='mh'><span id='mi'></span><b id='mo'></b><button id='mx'>Zpět</button></div><div id='mv'></div><div id='mm' role='status'></div><div id='mn'><button id='ml' aria-label='Předchozí obrazovka'>‹</button><div id='mt'><span id='mq'></span><i id='mk'></i></div><button id='mr' aria-label='Další obrazovka'>›</button></div>"";document.body.appendChild(V);
+var G=[],gi=0,mt2;function say(t){T('mm',t);var s=$('ts');s.textContent=t;s.style.display=t&&!L.v?'block':'none';clearTimeout(mt2);mt2=setTimeout(function(){T('mm','');s.style.display='none'},4000)}
+function cmd(u,b){if(b){b.classList.add('hit');setTimeout(function(){b.classList.remove('hit')},140)}if(navigator.vibrate)navigator.vibrate(15);post(u).then(say).catch(function(){say('McFlightBuddy neodpovídá')})}
+function page(id,name,mfd,build){var e=el('div',null,'pg');build(e);$('mv').appendChild(e);G.push({id:id,n:name,m:mfd,e:e})}
+function go(i,user){gi=(i+G.length)%G.length;G.forEach(function(p,k){p.e.classList.toggle('on',k==gi)});T('mq',G[gi].n.toUpperCase());T('mk',G.map(function(p,k){return k==gi?'●':'○'}).join(''));L.p=G[gi].id;keep();if(user&&L.f&&G[gi].m)cmd('/mfd?t='+G[gi].m)}
+var C={},S={};
+page('pip','Energie','power',function(e){var w=el('div');w.id='cw';e.appendChild(w);
+P.forEach(function(p){var c=el('div',null,'co'),q='/pip?t='+p[0]+'&d=',b=function(x,d,k,l){var z=el('button',x,k);z.setAttribute('aria-label',p[1]+': '+l);c.appendChild(z);z.onclick=function(){if(z.sw){z.sw=0;return}cmd(q+d,z)};
+if(k){var y0=0,x0=0;z.onpointerdown=function(v){y0=v.clientY;x0=v.clientX;z.sw=0;z.setPointerCapture(v.pointerId)};z.onpointerup=function(v){var dy=v.clientY-y0;if(Math.abs(dy)>45&&Math.abs(dy)>Math.abs(v.clientX-x0)*1.5){z.sw=1;setTimeout(function(){z.sw=0},50);cmd(q+(dy<0?'increase':'decrease'),z)}}}return z};
+b('MAX','max','','maximum');b('+','increase','bg','přidat');var m=el('div',p[1],'nm');m.appendChild(el('small','–'));c.appendChild(m);b('−','decrease','bg','ubrat');b('MIN','min','','minimum');C[p[0]]=c;w.appendChild(c)});
+var s=el('div');s.id='ms';e.appendChild(s);var a=el('button','LOĎ\ndrž');a.style.whiteSpace='pre-line';a.setAttribute('aria-label','Napájení celé lodi, podrž');var h;a.onpointerdown=function(){h=setTimeout(function(){h=0;cmd('/power?t=all',a)},700)};a.onpointerup=a.onpointerleave=function(){if(h){clearTimeout(h);h=0;say('Napájení celé lodi: podrž tlačítko.')}};s.appendChild(a);
+P.forEach(function(p){var b=el('button',p[1]);b.setAttribute('aria-label',p[1]+': zapnout nebo vypnout');b.onclick=function(){cmd('/power?t='+p[0],b)};S[p[0]]=b;s.appendChild(b)});var r=el('button','Vyrovnat');r.onclick=function(){cmd('/pip?d=reset',r)};s.appendChild(r)});
+page('stav','Stav lodi','self',function(e){e.innerHTML=""<div class='gd'><div id='m1'></div><div id='m2'></div><div id='m9'></div></div>""});
+var W=[['decoupled','Decoupled'],['gsafe','Ochrana G'],['limiter','Omezovač'],['gravity','Vyrovnání gravitace'],['vtol','VTOL'],['lights','Světla'],['night','Noční vidění']],wb={};
+page('let','Let','ifcs',function(e){var g=el('div',null,'gd');e.appendChild(g);var i=el('div',null,'wd');i.innerHTML=""<div class='r'>Rychlost<b id='m3'></b></div><div class='r'>Výška nad terénem<b id='m4'></b></div><div class='r'>Podvozek<b id='m5'></b></div>"";g.appendChild(i);W.forEach(function(x){var b=el('button',x[1]);b.onclick=function(){cmd('/sw?t='+x[0],b)};wb[x[0]]=b;g.appendChild(b)})});
+page('skok','Kvantový skok','',function(e){e.innerHTML=""<div class='gd'><div class='wd' id='m6' style='font-size:1.5rem'></div><div class='wd big' id='m7'></div><div class='wd' id='m8'></div></div>""});
+page('hra','MFD ve hře','',function(e){var g=el('div',null,'gd');e.appendChild(g);var b=function(h,x,t,l){var z=el('button',x);if(l)z.setAttribute('aria-label',l);z.onclick=function(){cmd('/mfd?t='+t,z)};h.appendChild(z)};
+[['main','Hlavní MFD'],['castl','Levá projekce'],['castr','Pravá projekce'],['power','Energie'],['self','Stav lodi'],['ifcs','Let (IFCS)'],['target','Cíl'],['scan','Skenování'],['config','Konfigurace'],['comms','Komunikace'],['diag','Diagnostika']].forEach(function(x){b(g,x[1],x[0])});
+var d=el('div',null,'pad wd');g.appendChild(d);b(d,'⇤','prev','předchozí stránka');b(d,'▲','up','kurzor nahoru');b(d,'⇥','next','další stránka');b(d,'◀','left','kurzor vlevo');b(d,'▼','down','kurzor dolů');b(d,'▶','right','kurzor vpravo');
+var f=el('button','');f.className='wd';var u=function(){f.textContent=(L.f?'✓ ':'')+'Listování přepíná i MFD ve hře';f.classList.toggle('on',!!L.f)};f.onclick=function(){L.f=!L.f;keep();u()};u();g.appendChild(f)});
+var wt={};W.forEach(function(x){var z=el('button',x[1]);z.onclick=function(){cmd('/sw?t='+x[0],z)};wt[x[0]]=z;$('n8').appendChild(z)});
+[['power','Energie'],['self','Stav lodi'],['ifcs','Let (IFCS)'],['target','Cíl'],['scan','Skenování'],['config','Konfigurace'],['comms','Komunikace'],['diag','Diagnostika']].forEach(function(x){var z=el('button',x[1]);z.onclick=function(){cmd('/mfd?t='+x[0],z)};$('n9').appendChild(z)});
+function extra(d){var u=d.ship;T('n1',u?n(d.speed)+' m/s':'–');T('n2',!u||d.radar==null?'–':n(d.radar)+' m');bars('n3',u?[['Štíty',d.shield],['Trup',d.hull]]:[]);bars('n4',u?[['Vodík',d.h2],['Kvantové palivo',d.qf]]:[]);T('n5',d.dest||(d.q==4?'Letíš':'Bez cíle'));T('n6',d.q==4&&d.eta!=null?n(d.eta)+' s  '+dist(d.dist):'');bars('n7',u?[['Nabití',d.spool,1],['Zaměření',d.calib,1]]:[]);
+W.forEach(function(x){var v=d.sw&&d.sw[x[0]];wt[x[0]].className=v?'on':'';wt[x[0]].textContent=x[1]+'\n'+(v==null?'–':v?'zapnuto':'vypnuto')});
+list('n10',u?[['weapons','Zbraně'],['engine','Motory'],['shields','Štíty'],['coolers','Chlazení'],['sensors','Radar'],['life','Podpora života'],['gravgen','Gravitace']]:[],function(l,x){var v=d.pw[x[0]];l.className='r';l.textContent=x[1];l.appendChild(el('b',v==null?'–':v?'zapnuto':'vypnuto'))});if(!u)T('n10','Nejsi v lodi.');
+var t=new Date();T('n11',t.toLocaleTimeString('cs',{hour:'2-digit',minute:'2-digit'}));T('n12',t.toLocaleDateString('cs',{weekday:'long',day:'numeric',month:'long'}))}
+function full(on){document.body.classList.toggle('mf',on);L.v=on;keep();if(on)go(Math.max(0,G.map(function(p){return p.id}).indexOf(L.p)))}
+$('mb').onclick=function(){L.p='pip';full(true);var r=document.documentElement;if(r.requestFullscreen)r.requestFullscreen().catch(function(){})};$('mx').onclick=function(){full(false);if(document.fullscreenElement)document.exitFullscreen()};
+$('ml').onclick=function(){go(gi-1,1)};$('mr').onclick=function(){go(gi+1,1)};(function(){var x=null;$('mt').onpointerdown=function(e){x=e.clientX;this.setPointerCapture(e.pointerId)};$('mt').onpointerup=function(e){if(x!=null&&Math.abs(e.clientX-x)>40)go(gi+(e.clientX<x?1:-1),1);x=null}})();
+function mfd(d){T('mi',d.ship||'Nejsi v lodi');T('mo',d.ship?d.mode:'');for(var k in C){var v=d.pw&&d.pw[k];C[k].classList.toggle('on',v===true);C[k].classList.toggle('off',v===false);C[k].querySelector('small').textContent=v==null?'–':v?'zapnuto':'vypnuto';if(S[k])S[k].className=v==null?'':v?'on':'off'}
+list('m9',d.ship?[['coolers','Chlazení'],['sensors','Radar'],['life','Podpora života'],['gravgen','Gravitace']]:[],function(l,x){var v=d.pw[x[0]];l.className='r';l.textContent=x[1];l.appendChild(el('b',v==null?'–':v?'zapnuto':'vypnuto'))});
+bars('m1',d.ship?[['Štíty',d.shield],['Trup',d.hull]]:[]);bars('m2',d.ship?[['Vodík',d.h2],['Kvantové palivo',d.qf]]:[]);T('m3',d.ship?n(d.speed)+' m/s':'–');T('m4',d.radar==null||!d.ship?'–':n(d.radar)+' m');T('m5',d.gear);W.forEach(function(x){var v=d.sw&&d.sw[x[0]];wb[x[0]].className=v?'on':'';wb[x[0]].textContent=x[1]+'\n'+(v==null?'–':v?'zapnuto':'vypnuto')});
+T('m6',d.dest||(d.q==4?'Letíš':'Bez cíle'));T('m7',d.q==4&&d.eta!=null?n(d.eta)+' s  '+dist(d.dist):'');bars('m8',d.ship?[['Nabití',d.spool,1],['Zaměření',d.calib,1]]:[])}
+if(L.v)full(true);
+tick();setInterval(tick,500);</script></body></html>";
+    }
+
+    // ---------- Vse dohromady ----------
+    class Avionics
+    {
+        readonly Settings cfg; readonly Telemetry tele; readonly Engine engine; readonly GearGuard guard; readonly Action<string> note; readonly Func<bool> missile;
+        public readonly Callouts Voice = new Callouts(); public readonly Checklist Check = new Checklist(); public readonly Diary Log = new Diary(); public readonly Timers Refinery; public readonly WebScreen Web = new WebScreen();
+        public Snap Now = new Snap(); readonly List<string> recent = new List<string>(); bool? power; double qMax, hMax; string shipWas = ""; volatile string json = "{}"; string fields = "";
+
+        public Avionics(Settings c, Telemetry t, Engine e, GearGuard g, Func<bool> inbound, Action<string> say)
+        {
+            cfg = c; tele = t; engine = e; guard = g; missile = inbound; note = say;
+            Refinery = new Timers(Path.Combine(Path.GetDirectoryName(Settings.DefaultPath), "casovace.txt"));
+            Voice.On = cfg.On;
+            Voice.Say += delegate(string id, string text) { Note(text); Speak(id); var h = Caution; if (h != null && Callouts.IsWarning(id) && cfg.On("warnled")) h(); };
+            Check.Say += Speak;
+            Refinery.Due += delegate(Timers.T x) { if (!cfg.On("refinery")) return; Note("Rafinerie hotová: " + x.Name); if (cfg.Sound) Sound.Ding(); };
+            Item("ck.power", "Napájení (BAT nahoru)", () => engine.SwitchOn("power")); Item("ck.engines", "Motory (ALT nahoru)", () => engine.SwitchOn("engines")); Item("ck.shields", "Štíty", () => engine.SwitchOn("shields"));
+            Item("ck.radar", "Radar má proud", () => tele.State("sensors")); Item("ck.lights", "Světla", () => engine.SwitchOn("lights"));
+            Item("ck.gear", "Podvozek venku", () => guard.Lever == null ? (bool?)null : guard.Lever.Value && (tele.Gear == GearState.Unknown || tele.Gear == GearState.Deployed));
+            Item("ck.fuel", "Palivo", () => double.IsNaN(Now.H2) || !Now.Ship ? (bool?)null : true);
+            if (cfg.WebKey == "") cfg.WebKey = WebScreen.NewKey();
+            Web.Key = cfg.WebKey; Web.Data = () => json;
+        }
+        // po aktualizaci programu se otevrene stranky samy obnovi
+        static readonly string Version = typeof(Avionics).Module.ModuleVersionId.ToString("N");
+        // funkce, ktere jde prepnout ze stranky Let na druhe obrazovce
+        public static readonly string[] Switches = { "decoupled", "gsafe", "limiter", "gravity", "vtol", "lights", "night" };
+        void Item(string id, string text, Func<bool?> done) { Check.Items.Add(new Checklist.Item { Id = id, Text = text, Done = done }); }
+        public event Action Caution;
+        void Speak(string id) { if (cfg.Sound) Sound.Later(id); }
+        public void Note(string t) { note(t); recent.Insert(0, DateTime.Now.ToString("HH:mm") + "  " + t); if (recent.Count > 8) recent.RemoveAt(8); }
+
+        // vola se z okna zhruba petkrat za vterinu
+        public void Tick(DateTime now)
+        {
+            Now = cfg.Mode == OutMode.Game ? tele.Read() : new Snap(); var s = Now;
+            if (s.Class != shipWas && s.Ship) { shipWas = s.Class; qMax = hMax = 0; Program.Trace("lod " + s.Class + ": " + Summary(s)); }
+            Voice.Tick(s, now);
+            Log.On = cfg.Opt["diary"]; Log.Tick(s, now);
+            int ev; while (tele.Events.TryDequeue(out ev)) if (ev == 2) Log.Death(now, s);
+            var fl = cfg.Mode == OutMode.Game ? tele.FlightFlags() : null;
+            if (fl != null && flags != null) { string df = Diff(flags, fl); if (df != "") Program.Trace("let: " + df); }
+            else if (fl != null) Program.Trace("let na zacatku: " + Diff(new Dictionary<string, long>(), fl));
+            flags = fl;
+            Check.Tick(now); Refinery.Tick(now);
+            bool? pw = engine.SwitchOn("power"); if (power != null && pw != null && pw != power && cfg.Opt["cockpit"] && cfg.Sound) Sound.Power(pw.Value); power = pw;
+            string f = s.Ship ? "Q" + s.Q + " nav" + s.Nav + " zem" + (s.Landed ? 1 : 0) + " stit" + (s.ShieldGen ? 1 : 0) : ""; if (f != fields) { fields = f; if (f != "") Program.Trace("stav " + Summary(s)); }
+            json = Json(s, now);
+        }
+        Dictionary<string, long> flags;
+        // chybejici pole znamena nulu (tak to hra posila)
+        public static string Diff(Dictionary<string, long> a, Dictionary<string, long> b)
+        {
+            var k = new List<string>(b.Keys); foreach (var x in a.Keys) if (!b.ContainsKey(x)) k.Add(x);
+            k.Sort(StringComparer.Ordinal); var o = new List<string>();
+            foreach (var x in k) { long p, q; a.TryGetValue(x, out p); b.TryGetValue(x, out q); if (p != q) o.Add(x + " " + p + "->" + q); }
+            return string.Join(", ", o.ToArray());
+        }
+        static string Summary(Snap s)
+        {
+            Func<double, string> n = WebScreen.J;
+            return "Q=" + s.Q + " spool=" + n(s.Spool) + " calib=" + n(s.Calib) + " eta=" + n(s.Eta) + " op=" + s.OpMode + " nav=" + s.Nav + " zem=" + s.Landed + " radarAlt=" + n(s.Radar) + " H2=" + n(s.H2) + " QF=" + n(s.QFuel) + " stit=" + n(s.Shield) + "/" + s.ShieldGen + " trup=" + n(s.Hull)
+                + " jidlo=" + n(s.Hunger) + " piti=" + n(s.Thirst) + " O2=" + n(s.Oxygen) + " t=" + n(s.Temp);
+        }
+        public byte? Leds(DateTime now) { return cfg.Opt["qled"] && cfg.Mode == OutMode.Game ? JumpLeds.Get(Now, now) : null; }
+
+        string Json(Snap s, DateTime now)
+        {
+            Func<double, string> n = WebScreen.J; Func<string, string> t = WebScreen.J; var o = new StringBuilder("{"); var ci = CultureInfo.InvariantCulture;
+            string[] gear = { "–", "zasunutý", "vysouvá se", "vysunutý", "zasouvá se" }; int g = (int)s.Gear;
+            o.Append("\"alert\":" + t(missile() ? "RAKETA" : guard.Warned ? "PODVOZEK NESOUHLASÍ S PÁKOU" : "") + ",\"ship\":" + t(s.Ship ? s.Name == "" ? "Loď" : s.Name : "") + ",\"mode\":" + t(s.ModeText) + ",\"place\":" + t(s.Place) + ",\"arm\":" + (s.Armistice ? "true" : "false"));
+            o.Append(",\"speed\":" + n(s.Speed) + ",\"radar\":" + n(s.Radar) + ",\"gear\":" + t(g >= 0 && g < 5 ? gear[g] : "–") + ",\"decoy\":" + s.Decoy + ",\"noise\":" + s.Noise);
+            o.Append(",\"shield\":" + n(s.Shield) + ",\"hull\":" + n(s.Hull) + ",\"h2\":" + n(Callouts.Fuel(s.H2, ref hMax)) + ",\"qf\":" + n(Callouts.Fuel(s.QFuel, ref qMax)));
+            Func<string, string> pw = delegate(string id) { bool? v = s.Ship ? tele.State(id) : null; return v == null ? "null" : v.Value ? "true" : "false"; };
+            o.Append(",\"pw\":{\"weapons\":" + pw("weapons") + ",\"engine\":" + pw("engines") + ",\"shields\":" + pw("shields") + ",\"coolers\":" + pw("coolers") + ",\"sensors\":" + pw("sensors") + ",\"life\":" + pw("life") + ",\"gravgen\":" + pw("gravgen") + "},\"sw\":{" + string.Join(",", Array.ConvertAll(Switches, x => "\"" + x + "\":" + pw(x))) + "},\"act\":" + (cfg.On("webpips") ? "true" : "false"));
+            o.Append(",\"ver\":\"" + Version + "\""); o.Append(",\"q\":" + s.Q + ",\"spool\":" + n(s.Spool) + ",\"calib\":" + n(s.Calib) + ",\"eta\":" + n(s.Eta) + ",\"dist\":" + n(s.Dist) + ",\"dest\":" + t(s.Dest));
+            o.Append(",\"contract\":" + t(s.Contract) + ",\"objective\":" + t(s.Objective) + ",\"od\":" + s.ObjDone + ",\"ot\":" + s.ObjTotal + ",\"health\":" + n(s.Health) + ",\"oxygen\":" + n(s.Oxygen) + ",\"hunger\":" + n(s.Hunger) + ",\"thirst\":" + n(s.Thirst));
+            o.Append(",\"earned\":" + Log.Earned.ToString(ci) + ",\"spent\":" + Log.Spent.ToString(ci) + ",\"perhour\":" + n(Log.PerHour) + ",\"jumps\":" + Log.Jumps + ",\"landings\":" + Log.Landings + ",\"uec\":" + s.Uec.ToString(ci));
+            var l = new List<string>(); for (int i = 0; i < Check.Items.Count; i++) l.Add("[" + t(Check.Items[i].Text) + ",\"" + (Check.Active ? i == Check.At ? "a" : i < Check.At ? "d" : "" : Check.Finished ? "d" : "") + "\"]");
+            o.Append(",\"ckrun\":" + (Check.Active ? "true" : "false") + ",\"ck\":[" + string.Join(",", l.ToArray()) + "]"); l.Clear();
+            lock (Refinery.All) foreach (var x in Refinery.All) l.Add("[" + x.Id + "," + t(x.Name) + "," + t(Timers.Left(x, now)) + "]");
+            o.Append(",\"timers\":[" + string.Join(",", l.ToArray()) + "]"); l.Clear(); foreach (var x in recent) l.Add(t(x));
+            return o.Append(",\"log\":[" + string.Join(",", l.ToArray()) + "]}").ToString();
+        }
+    }
+
+    // ---------- Okno palubnich systemu ----------
+    // Seznam funkci, ktere jde po jedne vypnout. "#" = nadpis skupiny
+    static class Features
+    {
+        public static readonly string[] List = {
+            "#", "Boj", "lock", "Zaměření raketou (Enemy lock)", "missile", "Letící raketa (Missile)", "shields", "Štíty dole", "hull", "Poškozený trup",
+            "#", "Let a přistání", "toolow", "Nízko nad zemí, pod 100 m (Too low, terrain)", "pullup", "Rychlé klesání, pod 40 m (Pull up)", "gearup", "Zapomenutý podvozek při přistání", "gear", "Podvozek nesouhlasí s pákou (Check gear)", "landing", "Vzlet a dosednutí",
+            "#", "Kvantový skok", "qready", "Pohon nabitý", "arrive", "Přílet za 10 sekund", "qdone", "Skok dokončen", "qled", "Kontrolky ukazují průběh skoku",
+            "#", "Loď a palivo", "radar", "Radar bez proudu (Radar offline)", "h2", "Dochází vodík", "qfuel", "Dochází kvantové palivo",
+            "#", "Postava", "food", "Jídlo", "water", "Pití", "oxygen", "Kyslík", "temp", "Tělesná teplota",
+            "#", "Okolí a úkoly", "armin", "Zóna příměří", "crime", "CrimeStat", "objective", "Splněný úkol", "refinery", "Hotová rafinerie",
+            "#", "Kontrolky a zvuky", "shieldled", "Štíty dole: blikají všechny kontrolky", "hullled", "Poškozený trup: bliká kontrolka L", "warnled", "N problikne oranžově při varování", "lockled", "N bliká červeně při zaměření", "cockpit", "Zvuky kokpitu při cvaknutí páčkou", "diary", "Lodní deník do souboru denik.csv",
+            "#", "Druhá obrazovka", "webpips", "Ovládání energie (pipy) z tabletu" };
+        // tykaji se jen Switch Panelu
+        public static readonly string[] PanelOnly = { "gear", "qled", "shieldled", "hullled", "warnled", "lockled", "cockpit" };
+        // vsechny vety pro nabidku Prehrat: skupina, popis, id hlaseni
+        public static List<string[]> Spoken()
+        {
+            var o = new List<string[]>(); string group = "";
+            for (int i = 0; i < List.Length; i += 2)
+            {
+                if (List[i] == "#") { group = List[i + 1]; continue; }
+                string cz = List[i + 1]; int cut = cz.IndexOf(" ("); if (cut > 0) cz = cz.Substring(0, cut);
+                for (int k = 0; k < Callouts.Phrases.Length; k += 2) if (Of(Callouts.Phrases[k]) == List[i]) o.Add(new[] { group, cz, Callouts.Phrases[k] });
+            }
+            for (int k = 0; k < Callouts.Phrases.Length; k += 2) if (Callouts.Phrases[k].StartsWith("ck.")) o.Add(new[] { "Checklist", "", Callouts.Phrases[k] });
+            return o;
+        }
+        // hlaseni -> funkce, pod kterou patri
+        public static string Of(string id)
+        {
+            return id == "hull50" || id == "hull25" ? "hull" : id == "touchdown" || id == "liftoff" ? "landing" : id == "armout" ? "armin" : id == "hot" || id == "cold" ? "temp" : id;
+        }
+    }
+
+    class FeaturesForm : Form
+    {
+        public FeaturesForm(Settings cfg, bool panel, Action changed)
+        {
+            Text = "Hlášení a funkce"; Font = new Font("Segoe UI", 9f); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
+            var boxes = new List<CheckBox>(); bool bulk = false; int[] y = { 10, 10 }; int col = 0; var l = Features.List; if (!panel) { var k = new List<string>(); for (int i = 0; i < l.Length; i += 2) if (Array.IndexOf(Features.PanelOnly, l[i]) < 0) { k.Add(l[i]); k.Add(l[i + 1]); } l = k.ToArray(); }
+            for (int i = 0; i < l.Length; i += 2)
+            {
+                if (l[i] == "#")
+                {
+                    col = y[1] < y[0] ? 1 : 0;
+                    var h = new Label { Text = l[i + 1], Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Tag = 1 }; h.SetBounds(14 + col * 320, y[col] + 4, 300, 20); Controls.Add(h); y[col] += 28; continue;
+                }
+                string id = l[i]; var cb = new CheckBox { Text = l[i + 1], Checked = cfg.On(id) }; cb.SetBounds(18 + col * 320, y[col], 300, 24); y[col] += 24;
+                if (i + 2 >= l.Length || l[i + 2] == "#") y[col] += 6;
+                cb.CheckedChanged += delegate { cfg.Opt[id] = cb.Checked; if (!bulk) changed(); }; boxes.Add(cb); Controls.Add(cb);
+            }
+            int b = Math.Max(y[0], y[1]) + 8;
+            var all = new Button { Text = "Zapnout vše" }; all.SetBounds(14, b, 110, 28); all.Click += delegate { bulk = true; foreach (var c in boxes) c.Checked = true; bulk = false; changed(); };
+            var none = new Button { Text = "Vypnout vše" }; none.SetBounds(132, b, 110, 28); none.Click += delegate { bulk = true; foreach (var c in boxes) c.Checked = false; bulk = false; changed(); };
+            var tip = new Label { Text = "Platí hned a zapamatuje se." }; tip.SetBounds(254, b + 6, 390, 20);
+            Controls.AddRange(new Control[] { all, none, tip }); ClientSize = new Size(650, b + 40);
+            Theme.Apply(this); foreach (Control x in Controls) if (x.Tag != null) x.ForeColor = Theme.Accent;
+        }
+    }
+
+    class AvionicsForm : Form
+    {
+        readonly Avionics av; readonly Settings cfg; readonly Action save; readonly Label ck = new Label(), sum = new Label(), url = new Label(); readonly ListBox timers = new ListBox(); readonly Button btCk = new Button();
+        readonly System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer { Interval = 500 }; readonly List<int> ids = new List<int>();
+        public AvionicsForm(Avionics a, Settings c, Action saveCfg, Action<bool> web, Func<string> client)
+        {
+            av = a; cfg = c; save = saveCfg; Text = "Palubní systémy"; Font = new Font("Segoe UI", 9f); ClientSize = new Size(470, 610); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterParent;
+            int y = 6;
+            Head("Předletový checklist", ref y); ck.SetBounds(14, y, 330, 34); btCk.SetBounds(354, y - 2, 100, 28); btCk.Click += delegate { if (av.Check.Active) av.Check.Stop(); else av.Check.Start(DateTime.UtcNow); Fill(); }; Controls.Add(ck); Controls.Add(btCk); y += 38;
+            Head("Signatura kamene", ref y);
+            var sig = new TextBox(); sig.SetBounds(14, y, 90, 24); var res = new Label { Text = "Zadej číslo ze skeneru." }; res.SetBounds(114, y + 3, 340, 36); sig.TextChanged += delegate { int v; int.TryParse(sig.Text.Replace(" ", "").Replace(",", "").Replace(".", ""), out v); res.Text = Signatures.Find(v); }; Controls.Add(sig); Controls.Add(res); y += 42;
+            Head("Rafinerie", ref y);
+            var tn = new TextBox { Text = "Stileron" }; tn.SetBounds(14, y, 190, 24); var tt = new TextBox { Text = "1:30" }; tt.SetBounds(212, y, 60, 24); var ta = new Button { Text = "Přidat (h:mm)" }; ta.SetBounds(280, y - 2, 100, 28); var td = new Button { Text = "Smazat" }; td.SetBounds(386, y - 2, 68, 28);
+            ta.Click += delegate { int m = Timers.Minutes(tt.Text); if (m == 0) { MessageBox.Show(this, "Dobu napiš jako hodiny:minuty, třeba 1:30, nebo jen minuty."); return; } av.Refinery.Add(tn.Text, m, DateTime.UtcNow); Fill(); };
+            td.Click += delegate { int i = timers.SelectedIndex; if (i >= 0 && i < ids.Count) { av.Refinery.Remove(ids[i]); Fill(); } };
+            y += 32; timers.SetBounds(14, y, 440, 70); timers.IntegralHeight = false; Controls.AddRange(new Control[] { tn, tt, ta, td, timers }); y += 78;
+            Head("Dnešní let", ref y); sum.SetBounds(14, y, 350, 36); var dn = new Button { Text = "Otevřít deník" }; dn.SetBounds(354, y - 2, 100, 28); dn.Click += delegate { if (File.Exists(Diary.FilePath)) Open(Diary.FilePath); else MessageBox.Show(this, "Deník zatím nemá žádný záznam."); }; Controls.Add(dn); Controls.Add(sum); y += 42;
+            Head("Druhá obrazovka", ref y);
+            var lan = new CheckBox { Text = "Povolit i pro tablet nebo telefon v domácí síti", Checked = cfg.Opt["weblan"] }; lan.SetBounds(14, y, 330, 24); var op = new Button { Text = "Otevřít" }; op.SetBounds(354, y - 2, 100, 28);
+            lan.CheckedChanged += delegate { cfg.Opt["weblan"] = lan.Checked; save(); web(cfg.Opt["web"] || lan.Checked); ShowUrl(); };
+            op.Click += delegate { web(true); ShowUrl(); if (av.Web.Listening > 0) Open(av.Web.Url(false)); };
+            y += 28; url.SetBounds(14, y, 440, 22); var cp = new Button { Text = "Kopírovat adresu" }; cp.SetBounds(324, y + 22, 130, 28); cp.Click += delegate { if (av.Web.Listening > 0) try { Clipboard.SetText(av.Web.Url(cfg.Opt["weblan"])); } catch (System.Runtime.InteropServices.ExternalException) { } };
+            var mk = new Button { Text = "Klávesy pro MFD…" }; mk.SetBounds(180, y + 22, 136, 28); mk.Click += delegate { GameKeys.Fill(this, client(), Pips.MfdKeys()); }; Controls.Add(mk);
+            Controls.AddRange(new Control[] { lan, op, url, cp }); ClientSize = new Size(470, y + 60);
+            Theme.Apply(this); foreach (Control x in Controls) if (x.Tag != null) x.ForeColor = Theme.Accent;
+            tm.Tick += delegate { Fill(); }; Shown += delegate { Fill(); ShowUrl(); tm.Start(); }; FormClosed += delegate { tm.Dispose(); };
+        }
+        void Head(string t, ref int y) { y += 6; var l = new Label { Text = t, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Tag = 1 }; l.SetBounds(14, y, 440, 20); Controls.Add(l); y += 23; }
+        static void Open(string what) { try { Process.Start(new ProcessStartInfo(what) { UseShellExecute = true }); } catch (System.ComponentModel.Win32Exception) { } }
+        void ShowUrl() { url.Text = av.Web.Listening > 0 ? av.Web.Url(cfg.Opt["weblan"]) : "Zatím vypnutá, zapne se tlačítkem Otevřít."; }
+        void Fill()
+        {
+            ck.Text = av.Check.Text; btCk.Text = av.Check.Active ? "Zastavit" : "Spustit"; var d = av.Log;
+            sum.Text = "Příjem " + d.Earned.ToString("N0") + ", výdaje " + d.Spent.ToString("N0") + " aUEC\nBilance " + (double.IsNaN(d.PerHour) ? "za hodinu po 5 minutách hry" : d.PerHour.ToString("N0") + " aUEC za hodinu");
+            int sel = timers.SelectedIndex; var n = new List<string>(); ids.Clear(); lock (av.Refinery.All) foreach (var t in av.Refinery.All) { ids.Add(t.Id); n.Add(t.Name + "   " + Timers.Left(t, DateTime.UtcNow)); }
+            if (timers.Items.Count != n.Count) { timers.Items.Clear(); foreach (var x in n) timers.Items.Add(x); if (sel < n.Count) timers.SelectedIndex = sel; }
+            else for (int i = 0; i < n.Count; i++) if ((string)timers.Items[i] != n[i]) timers.Items[i] = n[i];
+        }
+    }
+}

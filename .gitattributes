@@ -1,0 +1,5 @@
+*.bat text eol=crlf
+*.exe binary
+*.hlas binary
+*.cs -text
+verze.txt text eol=lf
