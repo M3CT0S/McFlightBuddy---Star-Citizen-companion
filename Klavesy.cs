@@ -33,6 +33,23 @@ namespace PanelBridge
             if (joyGetPosEx(id, ref i) != 0) return false;
             buttons = i.buttons; hat = i.pov > 35999 ? -1 : (int)((i.pov + 4500) % 36000 / 9000); return true; // 0 nahoru, 1 vpravo, 2 dolu, 3 vlevo
         }
+        // osy x, y, z, r, u, v v rozsahu 0-65535
+        public static int[] Axes(int id)
+        {
+            var i = new INFO { flags = 0xFF }; i.size = Marshal.SizeOf(typeof(INFO)); if (joyGetPosEx(id, ref i) != 0) return null;
+            return new[] { (int)i.x, (int)i.y, (int)i.z, (int)i.r, (int)i.u, (int)i.v };
+        }
+        // Cislo joysticku ve hre (js1, js2...) z Windows zjistit nejde a dva stejne joysticky maji i stejne jmeno.
+        // Proto si je program pozna podle pohybu: hrac vychyli ten, kterym ve hre ridi nos lodi.
+        public static readonly Dictionary<string, int> Slots = new Dictionary<string, int>();
+        public static string Key(J j) { return j.Name + "#" + j.Id; }
+        public static bool Known(List<J> l) { foreach (var j in l) if (!Slots.ContainsKey(Key(j))) return false; return true; }
+        // moved = joystick, ktery hrac vychylil, js = jeho cislo ve hre; zbyle dostanou volna cisla po rade
+        public static void Learn(List<J> l, J moved, int js)
+        {
+            Slots.Clear(); Slots[Key(moved)] = js; int next = 1;
+            foreach (var j in l) if (j != moved) { while (next == js) next++; Slots[Key(j)] = next++; }
+        }
         static string Name(CAPS c)
         {
             foreach (var root in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
@@ -67,7 +84,7 @@ namespace PanelBridge
                     try
                     {
                         var l = Scan(); string s = ""; foreach (var j in l) s += j.Id + j.Name + "|"; Now = l;
-                        if (s != was) { was = s; var h = Changed; if (h != null) h(); }
+                        if (s != was) { was = s; lock (Slots) Slots.Clear(); var h = Changed; if (h != null) h(); }
                     }
                     catch (Exception ex) { Program.Trace("joysticky: " + ex.Message); return; }
                     Thread.Sleep(3000);
@@ -314,19 +331,57 @@ namespace PanelBridge
     }
 
     // ---------- Okna ----------
+    // "Vychyl joystick, kterym ridis nos lodi": podle toho program pozna, ktery je ve hre js1 a ktery js2
+    class JoyLearn : Form
+    {
+        readonly System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer { Interval = 25 };
+        // hledana osa: cim hrac ve hre opravdu ridi (z prave nacteneho nastaveni hry)
+        static readonly string[] Ways = { "v_pitch", "nos lodi nahoru a dolů", "v_roll", "náklon lodi", "v_yaw", "zatáčení lodi", "v_strafe_longitudinal", "let dopředu a dozadu", "v_strafe_lateral", "let do stran" };
+        public static bool Way(GameKeys live, out string what, out int js)
+        {
+            what = ""; js = 0;
+            for (int i = 0; i < Ways.Length; i += 2)
+            {
+                var a = GameKeys.All.Find(x => x.Map == "spaceship_movement" && x.Name == Ways[i]); if (a == null) continue; string v = live.Current(a, true);
+                if (v.Length > 4 && v.StartsWith("js") && char.IsDigit(v[2]) && v[3] == '_') { what = Ways[i + 1]; js = v[2] - '0'; return true; }
+            }
+            return false;
+        }
+        public JoyLearn(string what, int js, List<Joys.J> joys)
+        {
+            Text = "Který joystick je který"; Font = new Font("Segoe UI", 9f); ClientSize = new Size(440, 150); FormBorderStyle = FormBorderStyle.FixedDialog; StartPosition = FormStartPosition.CenterParent; MaximizeBox = MinimizeBox = false;
+            var l = new Label { Text = "Vychyl na kraj joystick, kterým ve hře řídíš:" }; l.SetBounds(16, 14, 408, 20);
+            var b = new Label { Text = what, Font = new Font("Segoe UI", 12f, FontStyle.Bold) }; b.SetBounds(16, 38, 408, 28);
+            var t = new Label { Text = "Hra a Windows je číslují různě. Takhle program pozná, který je který." }; t.SetBounds(16, 74, 408, 20);
+            var no = new Button { Text = "Přeskočit", DialogResult = DialogResult.Cancel }; no.SetBounds(324, 108, 100, 28); CancelButton = no;
+            Controls.AddRange(new Control[] { l, b, t, no }); Theme.Apply(this); b.ForeColor = Theme.Accent; t.ForeColor = Theme.Dim;
+            var rest = new Dictionary<int, int[]>();
+            tm.Tick += delegate
+            {
+                foreach (var j in joys)
+                {
+                    var a = Joys.Axes(j.Id); if (a == null) continue; int[] z; if (!rest.TryGetValue(j.Id, out z)) { rest[j.Id] = a; continue; }
+                    for (int i = 0; i < 4; i++) if (i != 2 && Math.Abs(a[i] - z[i]) > 18000) { Joys.Learn(joys, j, js); tm.Stop(); DialogResult = DialogResult.OK; return; } // posuvnik (osa z) nerozhoduje
+                }
+            };
+            Shown += delegate { tm.Start(); }; FormClosed += delegate { tm.Dispose(); };
+        }
+    }
+
     class JoyDialog : Form
     {
         public string Result = ""; readonly System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer { Interval = 25 };
-        public JoyDialog(string what, Dictionary<string, int> slots)
+        public JoyDialog(string what)
         {
             Text = "Přiřadit tlačítko joysticku"; Font = new Font("Segoe UI", 9f); ClientSize = new Size(440, 196); FormBorderStyle = FormBorderStyle.FixedDialog; StartPosition = FormStartPosition.CenterParent; MaximizeBox = MinimizeBox = false;
             var l = new Label { Text = what + "\n\nZmáčkni tlačítko nebo klobouček na joysticku." }; l.SetBounds(16, 12, 408, 52);
             var got = new Label { Font = new Font("Segoe UI", 11f, FontStyle.Bold), Text = "Čekám…" }; got.SetBounds(16, 68, 408, 24);
             var ls = new Label { Text = "Ve hře je to joystick číslo" }; ls.SetBounds(16, 104, 160, 20);
             var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; cb.SetBounds(180, 101, 60, 24); for (int i = 1; i <= 8; i++) cb.Items.Add(i.ToString()); cb.SelectedIndex = 0;
-            var tip = new Label { Text = "Když se ti ve hře joysticky prohodí, vyber druhé číslo.", ForeColor = Theme.Dim }; tip.SetBounds(16, 130, 408, 20);
+            var tip = new Label { Text = "Když po načtení ve hře reaguje druhý joystick, dej Rozpoznat znovu.", ForeColor = Theme.Dim }; tip.SetBounds(16, 130, 408, 20);
+            var re = new Button { Text = "Rozpoznat znovu", DialogResult = DialogResult.Retry, Visible = Joys.Now.Count > 1 }; re.SetBounds(16, 156, 130, 28);
             var ok = new Button { Text = "Použít", Enabled = false }; ok.SetBounds(324, 156, 100, 28);
-            Controls.AddRange(new Control[] { l, got, ls, cb, tip, ok }); Theme.Apply(this); tip.ForeColor = Theme.Dim;
+            Controls.AddRange(new Control[] { l, got, ls, cb, tip, re, ok }); Theme.Apply(this); tip.ForeColor = Theme.Dim;
             var joys = Joys.Now; var before = new Dictionary<int, uint>(); var hats = new Dictionary<int, int>(); string input = "", key = "";
             tm.Tick += delegate
             {
@@ -338,11 +393,11 @@ namespace PanelBridge
                     if (fresh != 0) for (int i = 0; i < 32 && hit == ""; i++) if ((fresh >> i & 1) == 1) hit = "button" + (i + 1);
                     if (hit == "" && h >= 0 && h != hats[j.Id]) hit = "hat1_" + new[] { "up", "right", "down", "left" }[h];
                     before[j.Id] = b; hats[j.Id] = h; if (hit == "") continue;
-                    input = hit; key = j.Name + "#" + j.Id; int s; cb.SelectedIndex = (slots.TryGetValue(key, out s) ? s : Math.Min(8, n + 1)) - 1;
+                    input = hit; key = Joys.Key(j); int s; cb.SelectedIndex = (Joys.Slots.TryGetValue(key, out s) ? s : Math.Min(8, n + 1)) - 1;
                     got.Text = GameKeys.Show("js" + (n + 1) + "_" + hit, true).Substring(4) + " – " + j.Name; ok.Enabled = true;
                 }
             };
-            ok.Click += delegate { slots[key] = cb.SelectedIndex + 1; Result = "js" + (cb.SelectedIndex + 1) + "_" + input; DialogResult = DialogResult.OK; };
+            ok.Click += delegate { Joys.Slots[key] = cb.SelectedIndex + 1; Result = "js" + (cb.SelectedIndex + 1) + "_" + input; DialogResult = DialogResult.OK; };
             Shown += delegate { tm.Start(); }; FormClosed += delegate { tm.Dispose(); };
         }
     }
@@ -350,7 +405,7 @@ namespace PanelBridge
     class KeysForm : Form
     {
         readonly Settings cfg; readonly Action save; GameKeys keys; readonly DataGridView grid = new DataGridView(); readonly TextBox find = new TextBox(); readonly ComboBox group = new ComboBox(); readonly CheckBox mine = new CheckBox();
-        readonly Label info = new Label(), same = new Label(); readonly Button btKey = new Button(), btJoy = new Button(), btOff = new Button(), btDef = new Button(), btSave = new Button(); static readonly Dictionary<string, int> slots = new Dictionary<string, int>();
+        readonly Label info = new Label(), same = new Label(); readonly Button btKey = new Button(), btJoy = new Button(), btOff = new Button(), btDef = new Button(), btSave = new Button(); 
         public KeysForm(Settings c, Action saveCfg)
         {
             cfg = c; save = saveCfg; Text = "Klávesy ve hře"; Font = new Font("Segoe UI", 9f); ClientSize = new Size(860, 640); MinimumSize = new Size(760, 420); StartPosition = FormStartPosition.CenterParent;
@@ -425,7 +480,24 @@ namespace PanelBridge
         {
             var a = Cur; if (a == null || Joys.Now.Count == 0) return;
             if (GameKeys.Show(keys.Current(a, true), true).Contains("osa ")) { MessageBox.Show(this, "Tohle je osa páky. Osy nastav přímo ve hře, tady jdou měnit jen tlačítka."); return; }
-            using (var d = new JoyDialog(a.Label, slots)) if (d.ShowDialog(this) == DialogResult.OK) { grid.CurrentCell = grid.CurrentRow.Cells[3]; keys.Set(a, true, d.Result); After(); }
+            bool learn = !Joys.Known(Joys.Now);
+            while (true)
+            {
+                if (learn && Joys.Now.Count > 1) Learn();
+                using (var d = new JoyDialog(a.Label))
+                {
+                    var r = d.ShowDialog(this); if (r == DialogResult.Retry) { learn = true; continue; }
+                    if (r == DialogResult.OK) { grid.CurrentCell = grid.CurrentRow.Cells[3]; keys.Set(a, true, d.Result); After(); }
+                    return;
+                }
+            }
+        }
+        void Learn()
+        {
+            string what; int js; GameKeys live = keys;
+            try { live = GameKeys.OpenLive(keys.Dir); } catch (IOException) { } catch (XmlException) { } catch (UnauthorizedAccessException) { }
+            if (!JoyLearn.Way(live, out what, out js)) return;
+            using (var d = new JoyLearn(what, js, Joys.Now)) d.ShowDialog(this);
         }
         void Store()
         {

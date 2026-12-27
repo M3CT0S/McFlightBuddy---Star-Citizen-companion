@@ -106,6 +106,8 @@ Ukáže, co máš ve hře na klávesách a joysticku, a umí to změnit. Osy ne.
   2. Uložit profil pro hru.
   3. Ve hře: Options, Keybindings, Control Profiles, McFlightBuddy.
      Nebo v konzoli: pp_RebindKeys layout_McFlightBuddy_exported
+Se dvěma joysticky se program jednou zeptá, kterým řídíš nos lodi. Podle toho pozná,
+který je ve hře číslo 1 a který 2. Když pak reaguje druhý, dej Rozpoznat znovu.
 Zpátky tě vrátí profil McFlightBuddy_zaloha (stav před posledním uložením).
 Do běžícího nastavení hry program nezapisuje, hra by to stejně přepsala.
 

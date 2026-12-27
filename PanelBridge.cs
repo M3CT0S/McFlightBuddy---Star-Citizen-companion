@@ -17,8 +17,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyProduct("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.1.0")]
 
 namespace PanelBridge
 {
@@ -1813,7 +1813,7 @@ var mn = new ContextMenuStrip();
 
             log.Dock = DockStyle.Fill; log.IntegralHeight = false; secLog.Body.Controls.Add(log); secPanel.Body.Controls.Add(grid); secPanel.Body.Controls.Add(top);
             Controls.Add(secPanel); Controls.Add(secLog); Controls.Add(tools); Controls.Add(snd); Controls.Add(conn); Controls.Add(bar);
-            var foot = new Label { Dock = DockStyle.Bottom, Height = 22, Text = "verze " + Updater.Mine.ToString(2) + "   ·   vytvořil M3CT0S", TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 10, 0) }; Controls.Add(foot);
+            var foot = new Label { Dock = DockStyle.Bottom, Height = 22, Text = "verze " + Updater.Mine.ToString(3) + "   ·   vytvořil M3CT0S", TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 10, 0) }; Controls.Add(foot);
             Theme.Apply(this); Theme.Paint(btUpdate, true); lbJoy.ForeColor = foot.ForeColor = Theme.Dim;
             string[] ids = { "ui.conn", "ui.sound", "ui.tools", "ui.panel", "ui.log" }; var secs = new[] { conn, snd, tools, secPanel, secLog };
             for (int i = 0; i < ids.Length; i++) { string id = ids[i]; var se = secs[i]; se.Open = cfg.Opt[id]; se.Style(); se.Toggled += delegate { cfg.Opt[id] = se.Open; SaveCfg(); Arrange(); }; }
@@ -2248,6 +2248,8 @@ var mn = new ContextMenuStrip();
                 for (int i = 0; i < o3.Length; i++) { double v3 = (rn.NextDouble() - 0.5) * 120; int q3 = i - pad; if (q3 >= 0 && q3 < len && kind > 0) { double u3 = q3 / (double)len, f3 = kind == 1 ? 300 + 1500 * u3 : kind == 2 ? 2600 - 1900 * u3 : 700 + 500 * Math.Sin(u3 * 12); ph += 2 * Math.PI * f3 / 16000; v3 += 6000 * (Math.Sin(ph) + 0.5 * Math.Sin(2 * ph)); } o3[i] = (short)v3; }
                 return o3;
             };
+            var ja = new Joys.J { Id = 0, Name = "T" }; var jb = new Joys.J { Id = 1, Name = "T" }; var jl = new List<Joys.J> { ja, jb }; bool k0 = Joys.Known(jl); Joys.Learn(jl, ja, 2); Eq("joysticky: rozpoznani", "False True 2 1", k0 + " " + Joys.Known(jl) + " " + Joys.Slots["T#0"] + " " + Joys.Slots["T#1"]); Joys.Slots.Clear();
+            string jw; int jn; bool jo = JoyLearn.Way(GameKeys.FromText("<ActionMaps><actionmap name='spaceship_movement'><action name='v_pitch'><rebind input='js2_y'/></action></actionmap></ActionMaps>"), out jw, out jn); Eq("joysticky: osa ze hry", "True nos lodi nahoru a dolů 2", jo + " " + jw + " " + jn);
             string cf = Path.GetTempFileName(); File.Delete(cf); var cs = new Commands(cf); for (int i = 0; i < 3; i++) for (int t3 = 0; t3 < 3; t3++) cs.All[i].Prints.Add(Speech.Print(say3(i + 1, 1 + t3 * 0.08, i * 10 + t3))); cs.Save(); cs = new Commands(cf); File.Delete(cf);
             string res = "", wy; for (int i = 0; i < 3; i++) { var m3 = cs.Match(Speech.Print(say3(i + 1, 1.12, 77 + i)), out wy); res += (m3 == null ? "?" : m3.Name) + " "; } Eq("povely: poznani po ulozeni", "Zbraně Rakety Skenování", res.Trim()); Eq("povely: ticho", "True", (Speech.Print(say3(0, 1, 5)) == null).ToString());
             int na = 0; foreach (var x in new Commands(null).All) if (Commands.Title(x.Action) == x.Action) na++; Eq("povely: vychozi akce existuji", "0 True", na + " " + Commands.Banned("key:spaceship_general|v_self_destruct"));
