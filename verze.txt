@@ -1,3 +1,3 @@
-1.3
-760ed62f2bcf19073ae5ffd398770656abdcad331876f51e28d4bb8d888ae07e
-živý obrázek panelu s polohou a funkcí každého prvku
+1.3.1
+6522ad269c9c747e6e229e38f929e77b769493cb9e502ae053bad55dc98fe481
+oprava prohozených názvů L a R na knoflíku

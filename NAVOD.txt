@@ -36,8 +36,8 @@ OTOČNÝ KNOFLÍK = REŽIM LODI
 Povel se pošle až půl sekundy po zastavení, polohy cestou se přeskočí.
   OFF    řídí se páčkou NAV: dole = SCM a zbraně (vypne kvantový režim),
          nahoře = zůstane NAV a zapne se let. Během skoku NAV nevypne.
-  R      skenování
-  L      kvantový skok (v SCM zapne NAV)
+  L      skenování
+  R      kvantový skok (v SCM zapne NAV)
   BOTH   těžba
   START  salvage
 Hluboké pípnutí = hra povel odmítla (třeba loď těžit neumí).
@@ -57,8 +57,8 @@ PÁČKY, KTERÉ DĚLAJÍ POŘÁD TOTÉŽ
 ČTYŘI PÁČKY, KTERÉ SE MĚNÍ PODLE KNOFLÍKU (nahoru / dolů)
            DE-ICE              PITOT HEAT          STROBE              TAXI
   OFF      gravitace zap/vyp   křídla ven/dovnitř   omezovač zap/vyp    ATC / -
-  R        zúžit / rozšířit    skenovat / -        ping / ping         ATC / -
-  L        skok spustit / -    křídla ven/dovnitř   omezovač zap/vyp    ATC / -
+  L        zúžit / rozšířit    skenovat / -        ping / ping         ATC / -
+  R        skok spustit / -    křídla ven/dovnitř   omezovač zap/vyp    ATC / -
   BOTH     modul 1 / -         modul 2 / -         modul 3 / -         laser lámání/sběr
   START    paprsky dál/blíž    otočit osu          další nástavec      rozpad / lámání
 
@@ -67,7 +67,7 @@ Funkce změníš v tabulce, nahoře vybereš polohu knoflíku. Platí hned.
 Totéž je v souboru rozlozeni.ini vedle programu. Když se soubor změní,
 program ho do vteřiny sám načte. Hru ani program není třeba restartovat.
 
-KŘÍDLA (PITOT HEAT, knoflík na OFF nebo L)
+KŘÍDLA (PITOT HEAT, knoflík na OFF nebo R)
 Nahoru = roztažená, dolů = složená. Program si nejdřív přečte, jak jsou
 teď, a povel pošle, jen když to nesouhlasí s páčkou.
 Některé lodě (třeba Aurora Mk2) polohu křídel nehlásí. Tam si ji program

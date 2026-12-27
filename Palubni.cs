@@ -325,7 +325,7 @@ namespace PanelBridge
         }
         // true nahoru, false dolu, null neznamo
         bool? Up(int bit) { return state < 0 ? (bool?)null : (state >> bit & 1) == 1; }
-        public static string KnobAt(int state) { string[] n = { "OFF", "R", "L", "BOTH", "START" }; if (state >= 0) for (int i = 0; i < 5; i++) if ((state >> 13 + i & 1) == 1) return n[i]; return ""; }
+        public static string KnobAt(int state) { string[] n = { "OFF", "L", "R", "BOTH", "START" }; if (state >= 0) for (int i = 0; i < 5; i++) if ((state >> 13 + i & 1) == 1) return n[i]; return ""; }
 
         const TextFormatFlags Mid = TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis, Left1 = TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis;
         static void Box(Graphics g, Rectangle r, int d, Color fill, Color edge)

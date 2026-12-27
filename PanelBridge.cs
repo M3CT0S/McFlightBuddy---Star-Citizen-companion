@@ -17,8 +17,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyProduct("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.1.0")]
 
 namespace PanelBridge
 {
@@ -49,7 +49,7 @@ namespace PanelBridge
                 rows.Add(new Row { Id = sw[i] + "_ON", Control = sw[i], Position = cowl ? "nahoru (CLOSE)" : "zapnuto", Bit = i, Keys = key[i] });
                 rows.Add(new Row { Id = sw[i] + "_OFF", Control = sw[i], Position = cowl ? "dolů" : "vypnuto", Bit = i, Inverted = true, Keys = key[i] });
             }
-            string[] rot = { "OFF", "R", "L", "BOTH", "START" };
+            string[] rot = { "OFF", "L", "R", "BOTH", "START" };
             for (int i = 0; i < 5; i++)
                 rows.Add(new Row { Id = "ROT_" + rot[i], Control = "Otočný přepínač", Position = rot[i], Bit = 13 + i, Keys = rot[i] == "START" ? "RAlt+R" : "" });
             rows.Add(new Row { Id = "GEAR_UP", Control = "Páka podvozku", Position = "nahoru", Bit = 18, Keys = "N" });
@@ -62,8 +62,8 @@ namespace PanelBridge
     class Plan
     {
         public const string Common = "SPOLECNE";
-        public static readonly string[] Layers = { Common, "OFF", "R", "L", "BOTH", "START" };
-        public static readonly string[] LayerTitles = { "Společné pro všechny polohy", "OFF", "R", "L", "BOTH", "START" };
+        public static readonly string[] Layers = { Common, "OFF", "L", "R", "BOTH", "START" };
+        public static readonly string[] LayerTitles = { "Společné pro všechny polohy", "OFF", "L", "R", "BOTH", "START" };
         readonly Dictionary<string, string> map = new Dictionary<string, string>(); // "vrstva|radek" -> akce, "-" = nic
         public List<string> Errors = new List<string>();
 
@@ -71,6 +71,14 @@ namespace PanelBridge
         public string Get(string layer, string row) { return Own(layer, row) ?? Own(Common, row) ?? "-"; }
         public void Set(string layer, string row, string action) { lock (map) { if (action == null) map.Remove(layer + "|" + row); else map[layer + "|" + row] = action; } }
 
+        // Do verze 1.3 mel program na knofliku prohozene nazvy L a R. Starsi soubor se jednou prevede,
+        // aby kazda skutecna poloha delala dal totez, jen pod spravnym nazvem.
+        const string Mark = "; knoflik: OFF L R BOTH START";
+        public static string Upgrade(string text)
+        {
+            if (text.Contains(Mark)) return text;
+            return Mark + "\r\n" + text.Replace("ROT_R", "ROT_#").Replace("ROT_L", "ROT_R").Replace("ROT_#", "ROT_L").Replace("[R]", "[#]").Replace("[L]", "[R]").Replace("[#]", "[L]");
+        }
         public static Plan Parse(string text)
         {
             var l = new Plan(); string layer = Common; int no = 0; var rows = Map.Defaults();
@@ -95,7 +103,7 @@ namespace PanelBridge
         }
         public override string ToString()
         {
-            var sb = new StringBuilder("; Rozložení McFlightBuddy. Po uložení souboru ho běžící program sám načte.\r\n; Část = poloha otočného knoflíku, SPOLECNE platí všude, kde není nic jiného. \"-\" = nic nedělá.\r\n");
+            var sb = new StringBuilder(Mark + "\r\n; Rozložení McFlightBuddy. Po uložení souboru ho běžící program sám načte.\r\n; Část = poloha otočného knoflíku, SPOLECNE platí všude, kde není nic jiného. \"-\" = nic nedělá.\r\n");
             foreach (var layer in Layers)
             {
                 sb.Append("\r\n[" + layer + "]\r\n");
@@ -133,8 +141,8 @@ LANDING_OFF=v_lights_off
 GEAR_UP=v_retract_landing_system
 GEAR_DOWN=v_deploy_landing_system
 ROT_OFF=auto_basic
-ROT_R=v_set_scan_mode
-ROT_L=auto_quantum
+ROT_L=v_set_scan_mode
+ROT_R=auto_quantum
 ROT_BOTH=v_set_mining_mode
 ROT_START=v_set_salvage_mode
 DE-ICE_ON=v_ifcs_gravity_compensation_on
@@ -144,14 +152,14 @@ PITOT HEAT_OFF=v_transform_retract
 STROBE_ON=v_ifcs_speed_limiter_on
 STROBE_OFF=v_ifcs_speed_limiter_off
 TAXI_ON=v_atc_request
-[R]
+[L]
 DE-ICE_ON=v_inc_scan_focus_level
 DE-ICE_OFF=v_dec_scan_focus_level
 PITOT HEAT_ON=v_scanning_trigger_scan
 PITOT HEAT_OFF=-
 STROBE_ON=v_invoke_ping
 STROBE_OFF=v_invoke_ping
-[L]
+[R]
 DE-ICE_ON=v_toggle_qdrive_engagement
 DE-ICE_OFF=-
 [BOTH]
@@ -217,7 +225,7 @@ TAXI_OFF=v_salvage_focus_fracture
             sb.AppendLine("onlyInGame=" + OnlyInGame);
             sb.AppendLine("process=" + Process);
             sb.AppendLine("tapMs=" + TapMs);
-            foreach (var r in Rows) sb.AppendLine("row2." + r.Id + "=" + r.Keys + "||" + (r.Hold ? "hold" : "tap"));
+            foreach (var r in Rows) sb.AppendLine("row3." + r.Id + "=" + r.Keys + "||" + (r.Hold ? "hold" : "tap"));
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
         }
@@ -252,9 +260,10 @@ TAXI_OFF=v_salvage_focus_fracture
                 else if (k == "onlyInGame" && bool.TryParse(v, out b)) s.OnlyInGame = b;
                 else if (k == "process" && v != "") s.Process = v;
                 else if (k == "tapMs" && int.TryParse(v, out n)) s.TapMs = Math.Max(20, Math.Min(2000, n));
-                else if (k.StartsWith("row2."))
+                else if (k.StartsWith("row2.") || k.StartsWith("row3."))
                 {
-                    var r = s.Rows.Find(x => x.Id == k.Substring(5));
+                    string rid = k.Substring(5); if (k[3] == '2') rid = rid == "ROT_L" ? "ROT_R" : rid == "ROT_R" ? "ROT_L" : rid; // do 1.3 prohozene nazvy
+                    var r = s.Rows.Find(x => x.Id == rid);
                     var p = v.Split(new[] { '|' });
                     if (r == null || p.Length != 3) continue;
                     KeyCombo c;
@@ -842,7 +851,7 @@ TAXI_OFF=v_salvage_focus_fracture
 
         void SetLayer()
         {
-            string[] n = { "OFF", "R", "L", "BOTH", "START" };
+            string[] n = { "OFF", "L", "R", "BOTH", "START" };
             for (int i = 0; i < 5; i++) if ((knob >> (13 + i) & 1) == 1) layer = n[i];
             var h = LayerChanged; if (h != null) h(layer);
         }
@@ -906,7 +915,7 @@ TAXI_OFF=v_salvage_focus_fracture
                 if (output.GameState("nav") == true)
                 {
                     pick = "v_set_flight_mode";
-                    if (NavSwitch() == false) // NAV zapnul knoflik v poloze L, packa je dole: navrat na OFF ho zase vypne
+                    if (NavSwitch() == false) // NAV zapnul knoflik v poloze R, packa je dole: navrat na OFF ho zase vypne
                     {
                         if (output.GameState("jump") == true) Say("Probíhá kvantový skok, NAV nechávám zapnutý. Po skoku otoč knoflíkem na OFF znovu.");
                         else pick = "v_master_mode_set_scm";
@@ -1934,8 +1943,8 @@ var mn = new ContextMenuStrip();
             {
                 if (!File.Exists(Plan.FilePath)) { SaveLayout(); return; }
                 var t = File.GetLastWriteTimeUtc(Plan.FilePath);
-                var l = Plan.Parse(File.ReadAllText(Plan.FilePath, Encoding.UTF8));
-                cfg.Layout = l; layoutTime = t;
+                string was = File.ReadAllText(Plan.FilePath, Encoding.UTF8), now = Plan.Upgrade(was); var l = Plan.Parse(now);
+                cfg.Layout = l; layoutTime = t; if (now != was) { SaveLayout(); AddLog("Knoflík: opravené názvy poloh L a R. Funkce zůstaly na svých místech."); }
                 foreach (var e in l.Errors) AddLog("rozlozeni.ini, " + e);
             }
             catch (IOException) { } // soubor se prave zapisuje, zkusi se za sekundu znovu
@@ -2286,7 +2295,9 @@ var mn = new ContextMenuStrip();
             jt.Tick(new Snap { Ship = true, Q = 3 }, at(0)); string js = jt.Active + " "; jt.Tick(qs(164, 5e9), at(1)); js += jt.Text(at(1)) + " "; for (int i = 1; i <= 82; i++) jt.Tick(qs(164 - i, 5e9), at(1 + i)); js += jt.Text(at(83)) + " " + jt.Done.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " "; jt.Tick(new Snap { Ship = true, Q = 5 }, at(90)); Eq("skok: cas ze hry", "False 2:44 1:22 0.5 False", js + jt.Active);
             jt.Tick(qs(double.NaN, double.NaN), at(100)); js = jt.Text(at(105)); jt.Tick(new Snap(), at(106)); for (int i = 0; i <= 10; i++) jt.Tick(qs(double.NaN, 1e10 - i * 1e8), at(110 + i)); Eq("skok: vypocet ze vzdalenosti", "ve skoku 0:05|asi 1:30|1:01:05", js + "|" + jt.Text(at(120)) + "|" + JumpTime.Clock(3665));
             Eq("obrazek: popisky", "Štíty|zapnout|vypnout Let|decoupled|– A|povel|povel |A|B nic||", string.Join("|", PanelView.Split("Štíty: zapnout", "Štíty: vypnout")) + " " + string.Join("|", PanelView.Split("Let: decoupled", "")) + " " + string.Join("|", PanelView.Split("A", "A")) + " " + string.Join("|", PanelView.Split("A", "B")) + " " + string.Join("|", PanelView.Split("", "")));
-            Eq("obrazek: knoflik", "OFF L START ", PanelView.KnobAt(1 << 13) + " " + PanelView.KnobAt(1 << 15 | 3) + " " + PanelView.KnobAt(1 << 17) + " " + PanelView.KnobAt(-1));
+            string old = "[SPOLECNE]\nROT_R=v_set_scan_mode\nROT_L=auto_quantum\n[R]\nSTROBE_ON=v_invoke_ping\n[L]\nSTROBE_ON=-\n"; var up = Plan.Parse(Plan.Upgrade(old)); string saved = up.ToString();
+            Eq("knoflik: prevod L a R", "v_set_scan_mode auto_quantum v_invoke_ping - True v_set_scan_mode", up.Get("L", "ROT_L") + " " + up.Get("R", "ROT_R") + " " + up.Get("L", "STROBE_ON") + " " + up.Get("R", "STROBE_ON") + " " + (Plan.Upgrade(saved) == saved) + " " + Plan.Parse(Plan.Default).Get("L", "ROT_L"));
+            Eq("obrazek: knoflik", "OFF R START ", PanelView.KnobAt(1 << 13) + " " + PanelView.KnobAt(1 << 15 | 3) + " " + PanelView.KnobAt(1 << 17) + " " + PanelView.KnobAt(-1));
             string cf = Path.GetTempFileName(); File.Delete(cf); var cs = new Commands(cf); for (int i = 0; i < 3; i++) for (int t3 = 0; t3 < 3; t3++) cs.All[i].Prints.Add(Speech.Print(say3(i + 1, 1 + t3 * 0.08, i * 10 + t3))); cs.Save(); cs = new Commands(cf); File.Delete(cf);
             string res = "", wy; for (int i = 0; i < 3; i++) { var m3 = cs.Match(Speech.Print(say3(i + 1, 1.12, 77 + i)), out wy); res += (m3 == null ? "?" : m3.Name) + " "; } Eq("povely: poznani po ulozeni", "Zbraně Rakety Skenování", res.Trim()); Eq("povely: ticho", "True", (Speech.Print(say3(0, 1, 5)) == null).ToString());
             int na = 0; foreach (var x in new Commands(null).All) if (Commands.Title(x.Action) == x.Action) na++; Eq("povely: vychozi akce existuji", "0 True", na + " " + Commands.Banned("key:spaceship_general|v_self_destruct"));
