@@ -296,6 +296,117 @@ namespace PanelBridge
         }
     }
 
+    // ---------- Zivy obrazek panelu: poloha kazdeho prvku a co dela ----------
+    class PanelView : Control
+    {
+        public Func<string, string> Text2 = delegate { return ""; }; // id radku (BAT_ON) -> funkce, "" = nic
+        public event Action<string> Picked;
+        int state = -1, bits; string layer = "OFF"; // -1 = panel neni pripojeny, polohy nejsou znat
+        public int State { get { return state; } set { if (state != value) { state = value; Invalidate(); } } }
+        public int Bits { get { return bits; } set { if (bits != value) { bits = value; Invalidate(); } } }
+        public string Layer { get { return layer; } set { if (layer != value) { layer = value; Invalidate(); } } }
+        static readonly string[] sw = { "BAT", "ALT", "AVIONICS", "FUEL PUMP", "DE-ICE", "PITOT HEAT", "COWL", "PANEL", "BEACON", "NAV", "STROBE", "TAXI", "LANDING" };
+        static readonly string[] knob = { "OFF", "L", "R", "BOTH", "START" };
+        static readonly Color Case = Color.FromArgb(16, 17, 19), Cell = Color.FromArgb(27, 29, 32), Line = Color.FromArgb(62, 66, 72), On = Color.FromArgb(120, 215, 255);
+        readonly Font tiny = new Font("Segoe UI", 7.5f), name = new Font("Segoe UI", 7.5f, FontStyle.Bold), head = new Font("Segoe UI", 8.25f, FontStyle.Bold);
+        readonly List<KeyValuePair<Rectangle, string>> spots = new List<KeyValuePair<Rectangle, string>>(); readonly ToolTip tip = new ToolTip(); string over = "";
+        public PanelView() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); }
+
+        // "Stity: zapnout" + "Stity: vypnout" -> spolecny nadpis a kratke popisky k obema poloham
+        public static string[] Split(string up, string down)
+        {
+            int a = up.IndexOf(": "), b = down.IndexOf(": "); string ta = a > 0 ? up.Substring(0, a) : "", tb = b > 0 ? down.Substring(0, b) : "";
+            if (up == "" && down == "") return new[] { "nic", "", "" };
+            if (up == down) return a > 0 ? new[] { ta, up.Substring(a + 2), up.Substring(a + 2) } : new[] { up, "povel", "povel" };
+            if (ta != "" && (ta == tb || down == "")) return new[] { ta, up.Substring(a + 2), down == "" ? "–" : down.Substring(b + 2) };
+            if (tb != "" && up == "") return new[] { tb, "–", down.Substring(b + 2) };
+            if (down == "") return new[] { up, "povel", "–" }; if (up == "") return new[] { down, "–", "povel" };
+            return new[] { "", up, down };
+        }
+        // true nahoru, false dolu, null neznamo
+        bool? Up(int bit) { return state < 0 ? (bool?)null : (state >> bit & 1) == 1; }
+        public static string KnobAt(int state) { string[] n = { "OFF", "R", "L", "BOTH", "START" }; if (state >= 0) for (int i = 0; i < 5; i++) if ((state >> 13 + i & 1) == 1) return n[i]; return ""; }
+
+        const TextFormatFlags Mid = TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis, Left1 = TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis;
+        static void Box(Graphics g, Rectangle r, int d, Color fill, Color edge)
+        {
+            using (var p = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90); p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure();
+                using (var b = new SolidBrush(fill)) g.FillPath(b, p); using (var e = new Pen(edge)) g.DrawPath(e, p);
+            }
+        }
+        static void Dot(Graphics g, Color c, int x, int y, int d) { using (var b = new SolidBrush(c)) g.FillEllipse(b, x, y, d, d); }
+        void Side(Graphics g, string t, Rectangle r, bool? on) { TextRenderer.DrawText(g, t, on == true ? name : tiny, r, on == true ? On : Theme.Dim, Left1); }
+        void Switch(Graphics g, int i, Rectangle r)
+        {
+            spots.Add(new KeyValuePair<Rectangle, string>(r, sw[i])); Box(g, r, 8, Cell, over == sw[i] ? Theme.Dim : Cell); bool? up = Up(i); var t = Split(Text2(sw[i] + "_ON"), Text2(sw[i] + "_OFF"));
+            TextRenderer.DrawText(g, sw[i], tiny, new Rectangle(r.X, r.Y + 3, r.Width, 13), Theme.Dim, Mid);
+            int th = r.Height - 82; TextRenderer.DrawText(g, t[0].Replace(" / transformace", ""), head, new Rectangle(r.X + 3, r.Y + 16, r.Width - 6, th), t[0] == "nic" ? Theme.Dim : Theme.Text, Mid);
+            bool red = i < 2; var b = new Rectangle(r.X + 6, r.Bottom - 63, 24, 56); Box(g, b, 6, Color.FromArgb(9, 10, 11), Line);
+            // horni nebo dolni pulka je vykyvnuta, bez panelu je packa uprostred
+            var k = new Rectangle(b.X + 3, up == null ? b.Y + 14 : up.Value ? b.Y + 3 : b.Y + 25, 18, 28); Box(g, k, 5, red ? Color.FromArgb(200, 42, 36) : Color.FromArgb(74, 79, 87), red ? Color.FromArgb(240, 90, 80) : Color.FromArgb(120, 126, 136));
+            using (var p = new Pen(up == null ? Theme.Dim : up.Value ? On : Color.FromArgb(150, 156, 166), 2)) g.DrawLine(p, k.X + 4, k.Y + 14, k.Right - 4, k.Y + 14);
+            int x = b.Right + 5, w = r.Right - x - 2; Side(g, t[1], new Rectangle(x, b.Y - 2, w, 30), up); Side(g, t[2], new Rectangle(x, b.Y + 29, w, 30), up == null ? up : !up);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.Clear(Theme.Back); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; spots.Clear();
+            int W = Width, H = Height; Box(g, new Rectangle(8, 4, W - 17, H - 9), 16, Case, Line);
+            foreach (int sx in new[] { 13, W - 21 }) foreach (int sy in new[] { 9, H - 17 }) Dot(g, Line, sx, sy, 7);
+            const int lw = 196, rw = 112; int x0 = 24 + lw + 6, x1 = W - 24 - rw - 6, cw = (x1 - x0) / 6, rh = (H - 30) / 2;
+            for (int i = 0; i < 6; i++) { Switch(g, i, new Rectangle(x0 + i * cw, 13, cw - 5, rh - 3)); Switch(g, i + 7, new Rectangle(x0 + i * cw, 16 + rh, cw - 5, rh - 3)); }
+
+            // otocny knoflik
+            string at = state < 0 ? "" : KnobAt(state); int cx = 24 + lw / 2, cy = 66; spots.Add(new KeyValuePair<Rectangle, string>(new Rectangle(24, 13, lw, 168), "ROT"));
+            for (int i = 0; i < 5; i++)
+            {
+                double a = (-76 + i * 38) * Math.PI / 180; int lx = cx + (int)(Math.Sin(a) * (i == 0 || i == 4 ? 54 : 46)), ly = cy - (int)(Math.Cos(a) * 42); bool now = knob[i] == at;
+                TextRenderer.DrawText(g, knob[i], now ? head : tiny, new Rectangle(lx - 24, ly - 8, 48, 16), now ? On : Theme.Dim, Mid);
+                if (now) using (var p = new Pen(On, 3)) g.DrawLine(p, cx + (int)(Math.Sin(a) * 10), cy - (int)(Math.Cos(a) * 10), cx + (int)(Math.Sin(a) * 31), cy - (int)(Math.Cos(a) * 31));
+            }
+            Dot(g, Color.FromArgb(120, 126, 136), cx - 24, cy - 24, 48); Dot(g, Color.FromArgb(74, 79, 87), cx - 20, cy - 20, 40);
+            if (at != "") { double a = (-76 + Array.IndexOf(knob, at) * 38) * Math.PI / 180; using (var p = new Pen(On, 3)) g.DrawLine(p, cx, cy, cx + (int)(Math.Sin(a) * 20), cy - (int)(Math.Cos(a) * 20)); }
+            for (int i = 0; i < 5; i++)
+            {
+                bool now = knob[i] == at; string t = Text2("ROT_" + knob[i]).Replace("Obrazovka: ", ""); int pz = t.IndexOf(" ("); if (pz > 0) t = t.Substring(0, pz); if (t != "") t = char.ToUpper(t[0]) + t.Substring(1); int y = 98 + i * 16;
+                TextRenderer.DrawText(g, knob[i], now ? name : tiny, new Rectangle(26, y, 38, 16), now ? On : Theme.Dim, Left1); TextRenderer.DrawText(g, t == "" ? "–" : t, now ? name : tiny, new Rectangle(64, y, lw - 42, 16), now ? On : Theme.Text, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            }
+            Switch(g, 6, new Rectangle(24 + (lw - 130) / 2, 184, 130, H - 184 - 17));
+
+            // kontrolky a paka podvozku
+            int rx = x1 + 4; TextRenderer.DrawText(g, "KONTROLKY", tiny, new Rectangle(rx, 14, rw, 14), Theme.Dim, Mid);
+            string[] ln = { "N", "L", "R" }; int[] lb = { 1, 2, 4 }, lx2 = { 0, -26, 26 }, ly2 = { 32, 62, 62 };
+            for (int i = 0; i < 3; i++)
+            {
+                string n = LedView.Name(bits, lb[i]); Color c = n == "zelena" ? Color.FromArgb(70, 220, 95) : n == "cervena" ? Color.FromArgb(255, 60, 50) : n == "oranzova" ? Color.FromArgb(255, 160, 30) : Color.FromArgb(48, 51, 56); int x = rx + rw / 2 + lx2[i] - 11;
+                if (n != "zhasnuta") Dot(g, Color.FromArgb(60, c), x - 3, ly2[i] - 3, 28); Dot(g, c, x, ly2[i], 22); TextRenderer.DrawText(g, ln[i], name, new Rectangle(x, ly2[i], 22, 22), n == "zhasnuta" ? Theme.Dim : Color.Black, Mid);
+            }
+            var gr = new Rectangle(rx, 100, rw, H - 117); spots.Add(new KeyValuePair<Rectangle, string>(gr, "GEAR")); Box(g, gr, 8, Cell, over == "GEAR" ? Theme.Dim : Cell);
+            bool? gu = state < 0 ? null : (state >> 18 & 1) == 1 ? true : (state >> 19 & 1) == 1 ? (bool?)false : null; var gt = Split(Text2("GEAR_UP"), Text2("GEAR_DOWN"));
+            TextRenderer.DrawText(g, "GEAR", tiny, new Rectangle(gr.X, gr.Y + 3, gr.Width, 13), Theme.Dim, Mid); TextRenderer.DrawText(g, gt[0], head, new Rectangle(gr.X + 3, gr.Y + 16, gr.Width - 6, 28), Theme.Text, Mid);
+            int ty = gr.Y + 50, by = gr.Bottom - 10; Box(g, new Rectangle(gr.X + 18, ty, 12, by - ty), 8, Color.FromArgb(9, 10, 11), Line);
+            int hy = gu == null ? (ty + by) / 2 - 16 : gu.Value ? ty - 1 : by - 31; Box(g, new Rectangle(gr.X + 8, hy, 32, 32), 14, Color.FromArgb(150, 156, 166), Color.FromArgb(200, 205, 212));
+            Side(g, gt[1], new Rectangle(gr.X + 46, ty, gr.Width - 48, 32), gu); Side(g, gt[2], new Rectangle(gr.X + 46, by - 32, gr.Width - 48, 32), gu == null ? gu : !gu);
+        }
+        string Hit(Point p) { foreach (var s in spots) if (s.Key.Contains(p)) return s.Value; return ""; }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            string h = Hit(e.Location); if (h == over) return; over = h; Cursor = h == "" ? Cursors.Default : Cursors.Hand; Invalidate(); if (h == "") { tip.SetToolTip(this, ""); return; }
+            string t = ""; Func<string, string> f = delegate(string id) { string x = Text2(id); return x == "" ? "nic" : x; };
+            if (h == "ROT") foreach (var k in knob) t += (t == "" ? "" : "\n") + k + ": " + f("ROT_" + k); else t = h == "GEAR" ? "Nahoru: " + f("GEAR_UP") + "\nDolů: " + f("GEAR_DOWN") : h + "\nNahoru: " + f(h + "_ON") + "\nDolů: " + f(h + "_OFF");
+            tip.SetToolTip(this, t + "\n\nKlikni a změníš to v tabulce.");
+        }
+        protected override void OnMouseLeave(EventArgs e) { over = ""; Invalidate(); base.OnMouseLeave(e); }
+        // vybere radek pro soucasnou polohu
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            string h = Hit(e.Location), at = KnobAt(state); var c = Picked; if (h == "" || c == null) return;
+            c(h == "ROT" ? "ROT_" + (at == "" ? "OFF" : at) : h == "GEAR" ? (state >= 0 && (state >> 18 & 1) == 1 ? "GEAR_UP" : "GEAR_DOWN") : h + (Up(Array.IndexOf(sw, h)) == false ? "_OFF" : "_ON"));
+        }
+        protected override void Dispose(bool all) { if (all) { tiny.Dispose(); name.Dispose(); head.Dispose(); tip.Dispose(); } base.Dispose(all); }
+    }
+
     // ---------- Lodni denik ----------
     class Diary
     {

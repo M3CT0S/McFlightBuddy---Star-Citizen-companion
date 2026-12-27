@@ -17,8 +17,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyProduct("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
 
 namespace PanelBridge
 {
@@ -182,7 +182,7 @@ TAXI_OFF=v_salvage_focus_fracture
         public bool Sound = true; public int Volume = 25; public bool Voice = true;
         public readonly Dictionary<string, string> Say = new Dictionary<string, string> { { "lock", "Enemy lock" }, { "missile", "Missile" }, { "radar", "Radar offline" }, { "gear", "Check gear" } };
         public string WebKey = ""; public Point TimeAt = Point.Empty; // misto okenka s casem do cile
-        public readonly Dictionary<string, bool> Opt = new Dictionary<string, bool> { { "update", true }, { "web", false }, { "weblan", false }, { "panelui", false }, { "shipfx", false }, { "headset", true }, { "voicecmd", true }, { "ui.conn", true }, { "ui.sound", true }, { "ui.tools", true }, { "ui.panel", true }, { "ui.log", true } };
+        public readonly Dictionary<string, bool> Opt = new Dictionary<string, bool> { { "update", true }, { "web", false }, { "weblan", false }, { "panelui", false }, { "shipfx", false }, { "headset", true }, { "voicecmd", true }, { "ui.conn", true }, { "ui.sound", true }, { "ui.tools", true }, { "ui.pic", true }, { "ui.panel", true }, { "ui.log", true } };
         public string VoiceName = "Emma", TalkKey = "", MicName = ""; public int VoiceWait = 2, Duck = 45; // "" = hlas z Windows, zadne tlacitko, vychozi mikrofon
         public string GameDir = ""; // slozka user\client\0 ve hre
         public bool On(string id) { bool b; return !Opt.TryGetValue(Features.Of(id), out b) || b; }
@@ -1625,7 +1625,7 @@ TAXI_OFF=v_salvage_focus_fracture
             av.Web.Act = WebAct;
             LoadLayout();
             BuildUi();
-            engine.LayerChanged += delegate(string l) { Ui(delegate { cbLayer.SelectedIndex = Array.IndexOf(Plan.Layers, l); }); };
+            engine.LayerChanged += delegate(string l) { Ui(delegate { layerNow = l; cbLayer.SelectedIndex = Array.IndexOf(Plan.Layers, l); pic.Invalidate(); }); };
             engine.Failed += delegate { if (cfg.Sound) Sound.Refused(); };
             tele.Status += delegate(string s, bool ok) { Ui(delegate { if (cfg.Mode == OutMode.Game) { lbOut.Text = s; lbOut.ForeColor = ok ? Theme.Good : Theme.Bad; } }); };
             guard.Warn += delegate { Ui(delegate { AddLog("VAROVÁNÍ: podvozek neodpovídá poloze páky. Vrať páku zpátky a zkus to znovu."); }); Program.Trace("VAROVÁNÍ podvozek: páka " + (guard.Lever == true ? "dolů" : "nahoru") + ", hra hlásí " + tele.Gear + (cfg.Sound ? "" : " (zvuk vypnutý)")); if (cfg.Sound) Sound.Alarm(); fast.Start(); };
@@ -1642,7 +1642,7 @@ TAXI_OFF=v_salvage_focus_fracture
                 Ui(delegate
                 {
                     panelOn = on; Arrange();
-                    guard.Lever = null; ledNow = -1;
+                    guard.Lever = null; ledNow = -1; if (!on) pic.State = -1;
                     AddLog(on ? "Panel připojen." : "Panel odpojen.");
                 });
             };
@@ -1659,14 +1659,34 @@ TAXI_OFF=v_salvage_focus_fracture
             log.Items.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + s);
             while (log.Items.Count > 200) log.Items.RemoveAt(200);
         }
-        Section secPanel, secLog; bool panelOn; readonly Label lbJoy = new Label(); readonly Button btShow = new Button();
+        Section secPanel, secLog, secPic; readonly PanelView pic = new PanelView(); string layerNow = "OFF"; bool panelOn; readonly Label lbJoy = new Label(); readonly Button btShow = new Button();
         // cast okna pro panel se ukaze, jen kdyz je panel pripojeny nebo si ji nekdo vyzada
         bool PanelUi { get { return panelOn || cfg.Opt["panelui"]; } }
+        // Obrazek a tabulka se do mensiho okna nevejdou spolu, otevreni jednoho pak sbali druhe
+        Control[] fixedBars;
+        void OnlyOne(Section keep)
+        {
+            if (!secPic.Open || !secPanel.Open || keep != secPic && keep != secPanel) return;
+            int need = Section.Head + 74 + 120 + (secLog.Open ? 130 + Section.Head : Section.Head); foreach (var c in fixedBars) need += c.Height; if (ClientSize.Height >= need) return;
+            var o = keep == secPic ? secPanel : secPic; o.Open = false; cfg.Opt[o == secPic ? "ui.pic" : "ui.panel"] = false;
+        }
+        // co dela radek ted: v primem spojeni funkce podle polohy knofliku, jinak klavesa
+        string RowText(string id)
+        {
+            if (cfg.Mode == OutMode.Keyboard) { var r = cfg.Rows.Find(x => x.Id == id); return r == null ? "" : r.Keys; }
+            var a = GameAction.Find(cfg.Layout.Get(panelOn ? layerNow : view, id)); return a == null ? "" : a.Title;
+        }
+        void PickRow(string id)
+        {
+            if (!secPanel.Open) { secPanel.Open = true; cfg.Opt["ui.panel"] = true; OnlyOne(secPanel); SaveCfg(); Arrange(); }
+            if (panelOn) cbLayer.SelectedIndex = Array.IndexOf(Plan.Layers, layerNow);
+            foreach (DataGridViewRow gr in grid.Rows) if (((Row)gr.Tag).Id == id) { grid.CurrentCell = gr.Cells[2]; grid.FirstDisplayedScrollingRowIndex = Math.Max(0, gr.Index - 2); break; }
+        }
         void Arrange()
         {
             SuspendLayout(); bool p = PanelUi;
             lbPanel.Text = panelOn ? "● Switch Panel připojen" : "○ Bez Switch Panelu"; lbPanel.ForeColor = panelOn ? Theme.Good : Theme.Dim;
-            btShow.Visible = !panelOn; btShow.Text = p ? "Skrýt nastavení panelu" : "Zobrazit i bez panelu"; leds.Visible = p; secPanel.Visible = p;
+            btShow.Visible = !panelOn; btShow.Text = p ? "Skrýt nastavení panelu" : "Zobrazit i bez panelu"; leds.Visible = p; secPanel.Visible = secPic.Visible = p;
             bool fill = p && secPanel.Open; int h = secLog.Open ? 130 + Section.Head : Section.Head;
             secPanel.Dock = fill ? DockStyle.Fill : DockStyle.Top; secLog.Dock = fill ? DockStyle.Bottom : secLog.Open ? DockStyle.Fill : DockStyle.Top;
             if (!fill) secPanel.Height = Section.Head; if (secLog.Dock != DockStyle.Fill) secLog.Height = h;
@@ -1728,7 +1748,7 @@ TAXI_OFF=v_salvage_focus_fracture
             StartPosition = FormStartPosition.CenterScreen;
             var bar = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = 62 };
             Section conn = new Section("Spojení se hrou", 72), snd = new Section("Zvuk a hlášení", 40), tools = new Section("Nástroje", 42);
-            secPanel = new Section("Switch Panel", 400); secLog = new Section("Výpis", 130);
+            secPic = new Section("Obrázek panelu", 292); secPic.Body.Controls.Add(pic); pic.Dock = DockStyle.Fill; pic.Text2 = RowText; pic.Picked += PickRow; secPanel = new Section("Switch Panel", 400); secLog = new Section("Výpis", 130);
             var top = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = 74 };
             var btAv = new Button { Text = "Palubní systémy…" }; btAv.SetBounds(290, 6, 130, 28); btAv.Click += delegate { using (var f = new AvionicsForm(av, cfg, SaveCfg, SetWeb, GameClient)) f.ShowDialog(this); };
             var btKeys = new Button { Text = "Klávesy ve hře…" }; btKeys.SetBounds(12, 6, 130, 28); btKeys.Click += delegate { using (var f = new KeysForm(cfg, SaveCfg)) f.ShowDialog(this); };
@@ -1813,11 +1833,12 @@ var mn = new ContextMenuStrip();
             FillGrid();
 
             log.Dock = DockStyle.Fill; log.IntegralHeight = false; secLog.Body.Controls.Add(log); secPanel.Body.Controls.Add(grid); secPanel.Body.Controls.Add(top);
-            Controls.Add(secPanel); Controls.Add(secLog); Controls.Add(tools); Controls.Add(snd); Controls.Add(conn); Controls.Add(bar);
+            Controls.Add(secPanel); Controls.Add(secLog); Controls.Add(secPic); Controls.Add(tools); Controls.Add(snd); Controls.Add(conn); Controls.Add(bar);
             var foot = new Label { Dock = DockStyle.Bottom, Height = 22, Text = "verze " + Updater.Mine.ToString(3) + "   ·   vytvořil M3CT0S", TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 10, 0) }; Controls.Add(foot);
             Theme.Apply(this); Theme.Paint(btUpdate, true); lbJoy.ForeColor = foot.ForeColor = Theme.Dim;
-            string[] ids = { "ui.conn", "ui.sound", "ui.tools", "ui.panel", "ui.log" }; var secs = new[] { conn, snd, tools, secPanel, secLog };
-            for (int i = 0; i < ids.Length; i++) { string id = ids[i]; var se = secs[i]; se.Open = cfg.Opt[id]; se.Style(); se.Toggled += delegate { cfg.Opt[id] = se.Open; SaveCfg(); Arrange(); }; }
+            string[] ids = { "ui.conn", "ui.sound", "ui.tools", "ui.pic", "ui.panel", "ui.log" }; var secs = new[] { conn, snd, tools, secPic, secPanel, secLog }; fixedBars = new Control[] { bar, foot, conn, snd, tools, secPic };
+            for (int i = 0; i < ids.Length; i++) { string id = ids[i]; var se = secs[i]; se.Open = cfg.Opt[id]; se.Style(); se.Toggled += delegate { cfg.Opt[id] = se.Open; if (se.Open) OnlyOne(se); SaveCfg(); Arrange(); }; }
+            OnlyOne(secPic);
             mn.Opening += delegate { mn.Items[0].Visible = PanelUi; };
             Joys.Changed += delegate { Ui(ShowJoys); }; Arrange(); ShowJoys();
 
@@ -1899,10 +1920,11 @@ var mn = new ContextMenuStrip();
                 gr.Cells[3].Value = a == null ? "–" : a.Title;
                 gr.Cells[3].Style.ForeColor = view != Plan.Common && cfg.Layout.Own(view, r.Id) == null ? Theme.Dim : Theme.Text;
             }
-            filling = false;
+            filling = false; pic.Invalidate();
         }
         void SaveLayout()
         {
+            pic.Invalidate();
             try { File.WriteAllText(Plan.FilePath, cfg.Layout.ToString(), Encoding.UTF8); layoutTime = File.GetLastWriteTimeUtc(Plan.FilePath); }
             catch (Exception ex) { AddLog("Rozložení se neuložilo: " + ex.Message); }
         }
@@ -1977,7 +1999,7 @@ var mn = new ContextMenuStrip();
             if (!ready) return;
             engine.ReleaseHeld(); engine.Flush();
             cfg.Mode = rbJoy.Checked ? OutMode.Game : OutMode.Keyboard;
-            cbGame.Enabled = rbKey.Checked; btPass.Enabled = cbSound.Enabled = rbJoy.Checked;
+            pic.Invalidate(); cbGame.Enabled = rbKey.Checked; btPass.Enabled = cbSound.Enabled = rbJoy.Checked;
             btPass.Text = cfg.Pass == "" ? "Vložit heslo ze hry" : "Změnit heslo ze hry";
             if (cfg.Mode == OutMode.Game) tele.Configure(cfg.Pass);
             else { tele.Configure(null); lbOut.Text = "Výstup: klávesnice"; lbOut.ForeColor = Theme.Good; }
@@ -1986,6 +2008,7 @@ var mn = new ContextMenuStrip();
 
         void ShowState(int s)
         {
+            pic.State = s;
             foreach (DataGridViewRow gr in grid.Rows)
                 gr.DefaultCellStyle.BackColor = ((Row)gr.Tag).IsActive(s) ? Theme.Active : Theme.Back;
             guard.LeverMoved(((s >> 19) & 1) == 1 ? true : ((s >> 18) & 1) == 1 ? (bool?)false : guard.Lever, DateTime.UtcNow);
@@ -2069,7 +2092,7 @@ var mn = new ContextMenuStrip();
             bool? wl = Callouts.WarnLight((DateTime.UtcNow - warnAt).TotalMilliseconds); if (wl != null && !guard.Warned && !bare) led = (byte)(led & ~9 | (wl.Value ? 9 : 0)); // N oranzove
             bool? lk = Sound.LockLight((DateTime.UtcNow - lockAt).TotalMilliseconds); if (lk != null) led = (byte)(led & ~9 | (lk.Value ? 8 : 0)); // N cervene, L a R zustavaji
             if (missile.Inbound && cfg.On("missile") || DateTime.UtcNow < missileDemo) led = (byte)(DateTime.UtcNow.Ticks / (TimeSpan.TicksPerMillisecond * 200) % 2 == 0 ? 56 : 0);
-            leds.Bits = cfg.Leds == 3 ? 0 : led;
+            leds.Bits = pic.Bits = cfg.Leds == 3 ? 0 : led;
             if (led == ledNow) return;
             ledNow = led; panel.Leds(led);
         }
@@ -2262,6 +2285,8 @@ var mn = new ContextMenuStrip();
             var jt = new JumpTime(); Func<double, double, Snap> qs = delegate(double eta, double dist) { return new Snap { Ship = true, Q = 4, Eta = eta, Dist = dist, Dest = "Pyro" }; };
             jt.Tick(new Snap { Ship = true, Q = 3 }, at(0)); string js = jt.Active + " "; jt.Tick(qs(164, 5e9), at(1)); js += jt.Text(at(1)) + " "; for (int i = 1; i <= 82; i++) jt.Tick(qs(164 - i, 5e9), at(1 + i)); js += jt.Text(at(83)) + " " + jt.Done.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " "; jt.Tick(new Snap { Ship = true, Q = 5 }, at(90)); Eq("skok: cas ze hry", "False 2:44 1:22 0.5 False", js + jt.Active);
             jt.Tick(qs(double.NaN, double.NaN), at(100)); js = jt.Text(at(105)); jt.Tick(new Snap(), at(106)); for (int i = 0; i <= 10; i++) jt.Tick(qs(double.NaN, 1e10 - i * 1e8), at(110 + i)); Eq("skok: vypocet ze vzdalenosti", "ve skoku 0:05|asi 1:30|1:01:05", js + "|" + jt.Text(at(120)) + "|" + JumpTime.Clock(3665));
+            Eq("obrazek: popisky", "Štíty|zapnout|vypnout Let|decoupled|– A|povel|povel |A|B nic||", string.Join("|", PanelView.Split("Štíty: zapnout", "Štíty: vypnout")) + " " + string.Join("|", PanelView.Split("Let: decoupled", "")) + " " + string.Join("|", PanelView.Split("A", "A")) + " " + string.Join("|", PanelView.Split("A", "B")) + " " + string.Join("|", PanelView.Split("", "")));
+            Eq("obrazek: knoflik", "OFF L START ", PanelView.KnobAt(1 << 13) + " " + PanelView.KnobAt(1 << 15 | 3) + " " + PanelView.KnobAt(1 << 17) + " " + PanelView.KnobAt(-1));
             string cf = Path.GetTempFileName(); File.Delete(cf); var cs = new Commands(cf); for (int i = 0; i < 3; i++) for (int t3 = 0; t3 < 3; t3++) cs.All[i].Prints.Add(Speech.Print(say3(i + 1, 1 + t3 * 0.08, i * 10 + t3))); cs.Save(); cs = new Commands(cf); File.Delete(cf);
             string res = "", wy; for (int i = 0; i < 3; i++) { var m3 = cs.Match(Speech.Print(say3(i + 1, 1.12, 77 + i)), out wy); res += (m3 == null ? "?" : m3.Name) + " "; } Eq("povely: poznani po ulozeni", "Zbraně Rakety Skenování", res.Trim()); Eq("povely: ticho", "True", (Speech.Print(say3(0, 1, 5)) == null).ToString());
             int na = 0; foreach (var x in new Commands(null).All) if (Commands.Title(x.Action) == x.Action) na++; Eq("povely: vychozi akce existuji", "0 True", na + " " + Commands.Banned("key:spaceship_general|v_self_destruct"));

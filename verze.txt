@@ -1,3 +1,3 @@
-1.2
-ceb0e21ac149433bb3e7ea94e0e0bb8f35cb94b622ad4ceebd3cfe909db9983d
-čas do cíle při kvantovém skoku v okénku přes hru
+1.3
+bb10e999b442257b4a87e952e435f489bb5028693868a85625897961e34bdaba
+živý obrázek panelu s polohou a funkcí každého prvku
