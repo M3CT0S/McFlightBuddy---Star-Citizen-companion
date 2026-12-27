@@ -74,7 +74,7 @@ Některé lodě (třeba Aurora Mk2) polohu křídel nehlásí. Tam si ji program
 pamatuje. Když to jde obráceně: Pozastavit, přepnout páčku, Pokračovat.
 
 ZVUKY
-  houkání stále dokola            letí na tebe raketa, přestane, až zmizí
+  houkání stále dokola            letí na tebe raketa, každých 2,5 s hlas Missile, dokud hrozba trvá
   dvojí rychlé zacvrlikání        právě tě někdo zaměřil raketou (jednou)
   tři krátká pípnutí              podvozek nesouhlasí s pákou
   jedno hluboké                   hra povel odmítla

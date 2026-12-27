@@ -17,8 +17,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyProduct("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.3.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.3.0")]
 
 namespace PanelBridge
 {
@@ -1380,10 +1380,10 @@ TAXI_OFF=v_salvage_focus_fracture
             for (int i = 0; i < LockTones.Length; i += 2) { if (ms < LockTones[i + 1]) return LockTones[i] == 1850; ms -= LockTones[i + 1]; }
             return null;
         }
-        // Raketa: houkani dokola po celou dobu letu, hlas zazni pres nej vzdy na zacatku smycky
+        // Raketa: houkani dokola po celou dobu letu, hlas zazni pres nej kazdych 2,5 s
         public static void Missile()
         {
-            var o = new List<short>(); for (int i = 0; i < 12; i++) o.AddRange(Tones(680, 190, 0, 130));
+            var o = new List<short>(); for (int i = 0; i < 8; i++) o.AddRange(Tones(680, 190, 0, 130));
             short[] v = Voice.Get("missile"); if (v != null && v.Length + Rate / 4 < o.Count) Mix(o, v, Rate / 4);
             Play(Wrap(o), true);
         }
@@ -1478,18 +1478,20 @@ TAXI_OFF=v_salvage_focus_fracture
     // Raketove varovani podle kontrolky MISL. Vyklad stavu (svitici = zamereni, blikajici cervena = raketa) hra oficialne nepopisuje.
     class MissileGuard
     {
-        public event Action Locked, Launched, Cleared;
+        public event Action Locked, Launched, Cleared; public const int GapMs = 1500;
         bool inbound, armed = true; public bool Inbound { get { return inbound; } } DateTime lastInbound, lastAny;
         public static int Level(int misl) { return misl == 5 ? 2 : misl == 3 || misl == 4 || misl == 6 ? 1 : 0; }
         public void Tick(int misl, DateTime now)
         {
             int lv = Level(misl);
-            if (lv == 2)
+            // Po odpaleni kontrolka blika (5) jen necele 2 s a potom trvale sviti (6), dokud hrozba trva.
+            // Raketa proto konci, az kontrolka uplne zhasne; kratky vypadek se preklene.
+            if (lv == 2 || inbound && lv == 1)
             {
                 lastInbound = now;
                 if (!inbound) { inbound = true; Fire(Launched); }
             }
-            else if (inbound && (now - lastInbound).TotalMilliseconds >= 400) { inbound = false; Fire(Cleared); }
+            else if (inbound && (now - lastInbound).TotalMilliseconds >= (misl == 1 ? GapMs : 400)) { inbound = false; Fire(Cleared); }
             if (lv > 0)
             {
                 lastAny = now;
@@ -2400,9 +2402,13 @@ var mn = new ContextMenuStrip();
             var mg = new MissileGuard(); string ev = ""; mg.Locked += delegate { ev += "L"; }; mg.Launched += delegate { ev += "R"; }; mg.Cleared += delegate { ev += "C"; };
             mg.Tick(1, at(0)); mg.Tick(6, at(1)); mg.Tick(6, at(5)); Eq("raketa: zamereni jen jednou", "L", ev);
             mg.Tick(5, at(6)); mg.Tick(5, at(9)); mg.Tick(6, at(9.1)); mg.Tick(5, at(9.2)); Eq("raketa: start, kratky vypadek nevadi", "LR", ev); Eq("raketa: kontrolky blikaji", "True", mg.Inbound.ToString());
-            mg.Tick(6, at(9.7)); mg.Tick(6, at(12)); Eq("raketa: konec, zamereni se neopakuje", "LRC", ev);
-            mg.Tick(1, at(13)); mg.Tick(1, at(15)); mg.Tick(4, at(16)); Eq("raketa: nove zamereni", "LRCL", ev);
+            mg.Tick(6, at(9.7)); mg.Tick(6, at(12)); Eq("raketa: trvale svitici kontrolka = porad leti", "LR", ev);
+            mg.Tick(1, at(12.1)); mg.Tick(1, at(13)); Eq("raketa: vypadek pod 1,5 s", "LR", ev); mg.Tick(1, at(13.6)); Eq("raketa: konec", "LRC", ev);
+            mg.Tick(1, at(15.8)); mg.Tick(4, at(16)); Eq("raketa: nove zamereni", "LRCL", ev);
             mg.Tick(5, at(17)); mg.Tick(0, at(18)); Eq("raketa: vystoupeni z lodi alarm ukonci", "LRCLRC", ev);
+            // skutecny utok ze zaznamu: 6 v 31,608, 5 v 32,160, 6 v 34,008, 1 v 35,540
+            var mr = new MissileGuard(); double mt = 0, ms0 = 0, ms1 = 0; mr.Launched += delegate { ms0 = mt; }; mr.Cleared += delegate { ms1 = mt; };
+            for (mt = 30; mt < 40; mt += 0.1) mr.Tick(mt < 31.608 ? 1 : mt < 32.16 ? 6 : mt < 34.008 ? 5 : mt < 35.54 ? 6 : 1, at(100 + mt)); Eq("raketa: utok ze zaznamu", "32.2 az 37.0", ms0.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " az " + ms1.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
             var rg = new RadarGuard(); int lost = 0; rg.Lost += delegate { lost++; };
             rg.Tick(true, true, false, at(0)); rg.Tick(false, true, true, at(1)); rg.Tick(false, true, true, at(9)); Eq("radar: pri skoku ticho", "0", lost.ToString());
             rg.Tick(false, true, false, at(10)); rg.Tick(false, true, false, at(12.1)); rg.Tick(false, true, false, at(20)); Eq("radar: po skoku jednou", "1", lost.ToString());
