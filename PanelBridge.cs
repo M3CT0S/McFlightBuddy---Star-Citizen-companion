@@ -2100,7 +2100,7 @@ var mn = new ContextMenuStrip();
         // Ulozi se jen soubor, ktery presne odpovida otisku z verze.txt
         public static void Download(Release r, string target)
         {
-            var b = Get("v" + r.Version + "/McFlightBuddy.exe"); string h;
+            var b = Get("main/McFlightBuddy.exe"); string h;
             using (var sha = new SHA256Managed()) h = BitConverter.ToString(sha.ComputeHash(b)).Replace("-", "").ToLowerInvariant();
             if (h != r.Hash) throw new InvalidDataException("stažený soubor nesouhlasí s otiskem, zkus to později.");
             string part = target + ".part"; File.WriteAllBytes(part, b);
