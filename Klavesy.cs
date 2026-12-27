@@ -414,12 +414,12 @@ namespace PanelBridge
             group.Items.Add("Všechny skupiny"); foreach (var a in GameKeys.All) if (!group.Items.Contains(GameKeys.Group(a.Map))) group.Items.Add(GameKeys.Group(a.Map)); group.SelectedIndex = 0; group.MaxDropDownItems = 20;
             top.Controls.AddRange(new Control[] { l1, find, group, mine });
             btKey.Text = "Změnit klávesu"; btKey.SetBounds(12, 8, 120, 28); btJoy.Text = "Změnit tlačítko joysticku"; btJoy.SetBounds(140, 8, 170, 28); btOff.Text = "Zrušit přiřazení"; btOff.SetBounds(318, 8, 120, 28); btDef.Text = "Vrátit výchozí"; btDef.SetBounds(446, 8, 110, 28); btSave.Text = "Uložit profil pro hru"; btSave.SetBounds(690, 8, 158, 28); btSave.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            same.SetBounds(12, 42, 836, 20); same.ForeColor = Theme.Accent; same.AutoEllipsis = true; info.SetBounds(12, 64, 700, 48); info.Anchor = same.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            same.SetBounds(12, 42, 836, 20); same.ForeColor = Theme.Warn; same.AutoEllipsis = true; info.SetBounds(12, 64, 700, 48); info.Anchor = same.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             var btCopy = new Button { Text = "Kopírovat příkaz" }; btCopy.SetBounds(720, 72, 128, 28); btCopy.Anchor = AnchorStyles.Top | AnchorStyles.Right; btCopy.Click += delegate { try { Clipboard.SetText("pp_RebindKeys " + GameKeys.LayoutFile.Replace(".xml", "")); } catch (ExternalException) { } };
             bot.Controls.AddRange(new Control[] { btKey, btJoy, btOff, btDef, btSave, same, info, btCopy });
             grid.Dock = DockStyle.Fill; grid.ReadOnly = true; grid.AllowUserToAddRows = grid.AllowUserToDeleteRows = grid.AllowUserToResizeRows = false; grid.RowHeadersVisible = false; grid.MultiSelect = false; grid.SelectionMode = DataGridViewSelectionMode.CellSelect; grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             foreach (var h in new[] { "Skupina", "Akce", "Klávesnice a myš", "Joystick" }) grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = h, SortMode = DataGridViewColumnSortMode.NotSortable, FillWeight = h == "Akce" ? 160 : 100 });
-            Controls.Add(grid); Controls.Add(bot); Controls.Add(top); Theme.Apply(this); Theme.Paint(btSave, true); same.ForeColor = Theme.Accent;
+            Controls.Add(grid); Controls.Add(bot); Controls.Add(top); Theme.Apply(this); Theme.Paint(btSave, true); same.ForeColor = Theme.Warn;
             find.TextChanged += delegate { Fill(); }; group.SelectedIndexChanged += delegate { Fill(); }; mine.CheckedChanged += delegate { Fill(); };
             grid.CurrentCellChanged += delegate { Pick(); }; grid.CellDoubleClick += delegate(object o, DataGridViewCellEventArgs e) { if (e.RowIndex >= 0) if (e.ColumnIndex == 3) Joy(); else Key(); };
             btKey.Click += delegate { Key(); }; btJoy.Click += delegate { Joy(); };
@@ -514,11 +514,11 @@ namespace PanelBridge
         public readonly System.Windows.Forms.Panel Body = new System.Windows.Forms.Panel(); readonly Button head = new Button(); readonly string title; readonly int full; bool open = true; public event Action Toggled; public const int Head = 26;
         public Section(string t, int bodyHeight)
         {
-            title = t; full = bodyHeight; Dock = DockStyle.Top; Height = Head + full; head.Dock = DockStyle.Top; head.Height = Head; head.TextAlign = ContentAlignment.MiddleLeft; head.Tag = "head"; head.Click += delegate { Open = !Open; var h = Toggled; if (h != null) h(); };
+            title = t; full = bodyHeight; Dock = DockStyle.Top; Height = Head + full; head.Dock = DockStyle.Top; head.Height = Head; head.TextAlign = ContentAlignment.MiddleLeft; head.Tag = "head"; head.Paint += delegate(object o, PaintEventArgs e) { using (var l = new Pen(Theme.Border)) e.Graphics.DrawLine(l, 0, Head - 1, head.Width, Head - 1); Theme.Corners(e.Graphics, new Rectangle(0, 0, 0, 0)); }; head.Click += delegate { Open = !Open; var h = Toggled; if (h != null) h(); };
             Body.Dock = DockStyle.Fill; Controls.Add(Body); Controls.Add(head); Open = true;
         }
-        public bool Open { get { return open; } set { open = value; Body.Visible = value; Height = Head + (value ? full : 0); head.Text = (value ? "▾  " : "▸  ") + title; } }
-        public void Style() { head.FlatStyle = FlatStyle.Flat; head.FlatAppearance.BorderSize = 0; head.BackColor = Color.FromArgb(38, 40, 44); head.ForeColor = Theme.Accent; head.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold); }
+        public bool Open { get { return open; } set { open = value; Body.Visible = value; Height = Head + (value ? full : 0); head.Text = (value ? "▾  " : "▸  ") + title.ToUpper(); } }
+        public void Style() { head.FlatStyle = FlatStyle.Flat; head.FlatAppearance.BorderSize = 0; head.BackColor = Theme.Card; head.FlatAppearance.MouseOverBackColor = Theme.Field; head.ForeColor = Theme.Dim; head.Font = new Font("Segoe UI", 9f, FontStyle.Bold); }
     }
 
     // Akce hry: skupina|akce|nazev v nabidce|vychozi klavesa|vychozi joystick (Star Citizen 4.10, podle github.com/hamlet2k/sc-mapper, MIT)

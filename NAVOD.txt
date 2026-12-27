@@ -194,6 +194,7 @@ Nastavení: %APPDATA%\PanelBridge\nastaveni.ini
 
 Výchozí klávesy hry (verze 4.10): github.com/hamlet2k/sc-mapper, Copyright (c) 2026
 hamlet2k, licence MIT.
+Číslice na druhé obrazovce: Share Tech Mono, Carrois Type Design, licence SIL OFL 1.1.
 Hlasy Emma, George a Heart: Kokoro-82M (hexgrad), licence Apache 2.0.
 
 Vytvořil M3CT0S.

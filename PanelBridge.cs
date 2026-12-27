@@ -17,8 +17,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyProduct("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.3.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
 
 namespace PanelBridge
 {
@@ -1505,8 +1505,18 @@ TAXI_OFF=v_salvage_focus_fracture
     // ---------- Tmavy vzhled ----------
     static class Theme
     {
-        public static readonly Color Back = Color.FromArgb(30, 31, 34), Field = Color.FromArgb(43, 45, 49), Border = Color.FromArgb(78, 81, 88), Text = Color.FromArgb(224, 226, 230),
-            Dim = Color.FromArgb(140, 144, 152), Good = Color.FromArgb(110, 205, 125), Bad = Color.FromArgb(245, 120, 115), Active = Color.FromArgb(35, 74, 48), Select = Color.FromArgb(52, 78, 120), Accent = Color.FromArgb(240, 190, 60);
+        // Stejne barvy jako druha obrazovka: modra = ovladani a nadpisy, zelena/oranzova/cervena jen pro stav
+        public static readonly Color Back = Color.FromArgb(11, 11, 16), Card = Color.FromArgb(19, 20, 27), Field = Color.FromArgb(26, 33, 48), Border = Color.FromArgb(71, 85, 105), Text = Color.FromArgb(248, 250, 252),
+            Dim = Color.FromArgb(148, 163, 184), Good = Color.FromArgb(74, 222, 128), Bad = Color.FromArgb(248, 113, 113), Warn = Color.FromArgb(251, 191, 36), Active = Color.FromArgb(20, 60, 42), Select = Color.FromArgb(30, 64, 120), Accent = Color.FromArgb(96, 165, 250);
+        // modry roh vlevo nahore, u nenuloveho obdelniku i vpravo dole
+        public static void Corners(Graphics g, Rectangle r)
+        {
+            using (var b = new SolidBrush(Accent))
+            {
+                g.FillRectangle(b, r.X, r.Y, 14, 2); g.FillRectangle(b, r.X, r.Y, 2, 14);
+                if (r.Width > 0) { g.FillRectangle(b, r.Right - 14, r.Bottom - 2, 14, 2); g.FillRectangle(b, r.Right - 2, r.Bottom - 14, 2, 14); }
+            }
+        }
 
         public static void Apply(Form f)
         {
@@ -1529,21 +1539,23 @@ TAXI_OFF=v_salvage_focus_fracture
                 if (b != null) Paint(b, false);
                 else if (cb != null) { cb.FlatStyle = FlatStyle.Flat; cb.BackColor = Field; cb.ForeColor = Text; Bars(cb, "DarkMode_CFD"); }
                 else if (c is TextBox) { c.BackColor = Field; c.ForeColor = Text; ((TextBox)c).BorderStyle = BorderStyle.FixedSingle; }
-                else if (c is ListBox) { c.BackColor = Field; c.ForeColor = Text; ((ListBox)c).BorderStyle = BorderStyle.None; Bars(c, "DarkMode_Explorer"); }
+                else if (c is ListBox) { c.BackColor = Card; c.ForeColor = Text; ((ListBox)c).BorderStyle = BorderStyle.None; Bars(c, "DarkMode_Explorer"); }
                 else if (g != null) Grid(g);
                 else Walk(c);
             }
         }
-        public static void Paint(Button b, bool accent)
+        public static void Paint(Button b, bool accent) { Paint(b, accent, Accent); }
+        public static void Paint(Button b, bool accent, Color Accent)
         {
+            b.FlatAppearance.MouseOverBackColor = accent ? ControlPaint.Light(Accent) : Color.FromArgb(38, 50, 74); b.FlatAppearance.MouseDownBackColor = Theme.Accent;
             b.UseVisualStyleBackColor = false; b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderColor = accent ? Accent : Border;
             b.BackColor = accent ? Accent : Field; b.ForeColor = accent ? Color.Black : Text;
         }
         static void Grid(DataGridView g)
         {
-            g.EnableHeadersVisualStyles = false; g.BackgroundColor = Back; g.GridColor = Color.FromArgb(56, 58, 64); g.BorderStyle = BorderStyle.None;
+            g.EnableHeadersVisualStyles = false; g.BackgroundColor = Back; g.GridColor = Color.FromArgb(30, 41, 59); g.BorderStyle = BorderStyle.None;
             g.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
-            var h = g.ColumnHeadersDefaultCellStyle; h.BackColor = h.SelectionBackColor = Color.FromArgb(54, 57, 63); h.ForeColor = h.SelectionForeColor = Text;
+            var h = g.ColumnHeadersDefaultCellStyle; h.BackColor = h.SelectionBackColor = Field; h.ForeColor = h.SelectionForeColor = Text;
             var d = g.DefaultCellStyle; d.BackColor = Back; d.ForeColor = Text; d.SelectionBackColor = Select; d.SelectionForeColor = Color.White;
             foreach (Control c in g.Controls) if (c is ScrollBar) Bars(c, "DarkMode_Explorer");
             g.EditingControlShowing += delegate(object o, DataGridViewEditingControlShowingEventArgs e)
@@ -1845,7 +1857,7 @@ var mn = new ContextMenuStrip();
             log.Dock = DockStyle.Fill; log.IntegralHeight = false; secLog.Body.Controls.Add(log); secPanel.Body.Controls.Add(grid); secPanel.Body.Controls.Add(top);
             Controls.Add(secPanel); Controls.Add(secLog); Controls.Add(secPic); Controls.Add(tools); Controls.Add(snd); Controls.Add(conn); Controls.Add(bar);
             var foot = new Label { Dock = DockStyle.Bottom, Height = 22, Text = "verze " + Updater.Mine.ToString(3) + "   ·   vytvořil M3CT0S", TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 10, 0) }; Controls.Add(foot);
-            Theme.Apply(this); Theme.Paint(btUpdate, true); lbJoy.ForeColor = foot.ForeColor = Theme.Dim;
+            Theme.Apply(this); Theme.Paint(btUpdate, true, Theme.Warn); lbJoy.ForeColor = foot.ForeColor = Theme.Dim;
             string[] ids = { "ui.conn", "ui.sound", "ui.tools", "ui.pic", "ui.panel", "ui.log" }; var secs = new[] { conn, snd, tools, secPic, secPanel, secLog }; fixedBars = new Control[] { bar, foot, conn, snd, tools, secPic };
             for (int i = 0; i < ids.Length; i++) { string id = ids[i]; var se = secs[i]; se.Open = cfg.Opt[id]; se.Style(); se.Toggled += delegate { cfg.Opt[id] = se.Open; if (se.Open) OnlyOne(se); SaveCfg(); Arrange(); }; }
             OnlyOne(secPic);
@@ -1864,7 +1876,7 @@ var mn = new ContextMenuStrip();
             {
                 engine.Paused = !engine.Paused; engine.ReleaseHeld();
                 btPause.Text = engine.Paused ? "Pokračovat" : "Pozastavit";
-                Theme.Paint(btPause, engine.Paused);
+                Theme.Paint(btPause, engine.Paused, Theme.Warn);
             };
             btTest.Click += delegate
             {
