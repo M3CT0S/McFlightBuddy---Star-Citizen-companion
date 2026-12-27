@@ -1680,7 +1680,7 @@ TAXI_OFF=v_salvage_focus_fracture
         {
             if (!secPanel.Open) { secPanel.Open = true; cfg.Opt["ui.panel"] = true; OnlyOne(secPanel); SaveCfg(); Arrange(); }
             if (panelOn) cbLayer.SelectedIndex = Array.IndexOf(Plan.Layers, layerNow);
-            foreach (DataGridViewRow gr in grid.Rows) if (((Row)gr.Tag).Id == id) { grid.CurrentCell = gr.Cells[2]; grid.FirstDisplayedScrollingRowIndex = Math.Max(0, gr.Index - 2); break; }
+            foreach (DataGridViewRow gr in grid.Rows) if (((Row)gr.Tag).Id == id) { grid.CurrentCell = gr.Cells[2]; try { grid.FirstDisplayedScrollingRowIndex = Math.Max(0, gr.Index - 2); } catch (InvalidOperationException) { } break; }
         }
         void Arrange()
         {
