@@ -36,6 +36,10 @@ Program sám pozná novou verzi a nabídne ji žlutým tlačítkem. Stáhne ji a
 
 Používá oficiální telemetrii hry, nečte její paměť. Data ze hry ani zvuk z mikrofonu nikam neposílá. Na internet se připojuje jen kvůli dotazu na novou verzi, a ten jde vypnout.
 
+## Kontakt
+
+Chyby, nápady i dotazy k soukromí piš do [Issues](https://github.com/M3CT0S/McFlightBuddy---Star-Citizen-companion/issues). Jsou veřejné, takže tam nikdy nedávej heslo ze hry, adresu druhé obrazovky ani jiné osobní údaje.
+
 ---
 
 Neoficiální fanouškovský projekt, není spojený s Cloud Imperium Games ani se společností Logitech. Star Citizen® je ochranná známka Cloud Imperium Rights LLC. Použité součásti třetích stran: [LICENCE-TRETICH-STRAN.txt](LICENCE-TRETICH-STRAN.txt).
