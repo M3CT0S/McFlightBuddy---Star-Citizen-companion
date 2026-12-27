@@ -562,7 +562,7 @@ var rt;addEventListener('resize',function(){clearTimeout(rt);rt=setTimeout(funct
 var ver,busy=false;function tick(){if(busy)return;busy=true;fetch('/data?'+K).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){if(ver&&d.ver!=ver&&!ed){location.reload();return}ver=d.ver;
 $('al').style.display=d.alert?'block':'none';T('al',d.alert);T('ship',d.ship||'Nejsi v lodi');T('mode',d.ship?d.mode:'');T('place',(d.place||'')+(d.arm?' (zóna příměří)':''));
 T('sp',d.ship?n(d.speed)+' m/s':'–');T('ra',d.radar==null||!d.ship?'–':n(d.radar)+' m');T('ge',d.gear);T('cm',d.ship?d.decoy+' / '+d.noise:'–');
-bars('bars',d.ship?[['Štíty',d.shield],['Trup',d.hull],['Vodík',d.h2],['Kvantové palivo',d.qf]]:[]);T('qd',d.dest||(d.q==4?'Letíš':'Bez cíle'));T('qe',d.q==4&&d.eta!=null?n(d.eta)+' s  '+dist(d.dist):'');bars('qb',d.ship?[['Nabití',d.spool,1],['Zaměření',d.calib,1]]:[]);
+bars('bars',d.ship?[['Štíty',d.shield],['Trup',d.hull],['Vodík',d.h2],['Kvantové palivo',d.qf]]:[]);T('qd',d.dest||(d.q==4?'Letíš':'Bez cíle'));T('qe',d.q==4&&d.eta!=null?tm(d.eta)+'  '+dist(d.dist):'');bars('qb',d.ship?[['Nabití',d.spool,1],['Zaměření',d.calib,1]]:[]);
 P.forEach(function(p){var v=d.pw&&d.pw[p[0]];p[2].className='t'+(v==null?'':v?' on':' off');p[2].parentNode.className=v===false?'of':'';p[2].textContent=p[1]+'\n'+(v==null?'–':v?'zapnuto':'vypnuto')});
 mfd(d);extra(d);
 T('co',d.contract||'Žádný sledovaný kontrakt');T('ob',d.objective?d.objective+(d.ot?' ('+d.od+'/'+d.ot+')':''):'');bars('crew',[['Zdraví',d.health],['Kyslík',d.oxygen],['Jídlo',d.hunger],['Pití',d.thirst]]);
@@ -596,7 +596,8 @@ var d=el('div',null,'pad wd');g.appendChild(d);b(d,'⇤','prev','předchozí str
 var f=el('button','');f.className='wd';var u=function(){f.textContent=(L.f?'✓ ':'')+'Listování přepíná i MFD ve hře';f.classList.toggle('on',!!L.f)};f.onclick=function(){L.f=!L.f;keep();u()};u();g.appendChild(f)});
 var wt={};W.forEach(function(x){var z=el('button',x[1]);z.onclick=function(){cmd('/sw?t='+x[0],z)};wt[x[0]]=z;$('n8').appendChild(z)});
 [['power','Energie'],['self','Stav lodi'],['ifcs','Let (IFCS)'],['target','Cíl'],['scan','Skenování'],['config','Konfigurace'],['comms','Komunikace'],['diag','Diagnostika']].forEach(function(x){var z=el('button',x[1]);z.onclick=function(){cmd('/mfd?t='+x[0],z)};$('n9').appendChild(z)});
-function extra(d){var u=d.ship;T('n1',u?n(d.speed)+' m/s':'–');T('n2',!u||d.radar==null?'–':n(d.radar)+' m');bars('n3',u?[['Štíty',d.shield],['Trup',d.hull]]:[]);bars('n4',u?[['Vodík',d.h2],['Kvantové palivo',d.qf]]:[]);T('n5',d.dest||(d.q==4?'Letíš':'Bez cíle'));T('n6',d.q==4&&d.eta!=null?n(d.eta)+' s  '+dist(d.dist):'');bars('n7',u?[['Nabití',d.spool,1],['Zaměření',d.calib,1]]:[]);
+function tm(s){s=Math.max(0,Math.round(s));var h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=s%60;return (h?h+':'+(m<10?'0':''):'')+m+':'+(x<10?'0':'')+x}
+function extra(d){var u=d.ship;T('n1',u?n(d.speed)+' m/s':'–');T('n2',!u||d.radar==null?'–':n(d.radar)+' m');bars('n3',u?[['Štíty',d.shield],['Trup',d.hull]]:[]);bars('n4',u?[['Vodík',d.h2],['Kvantové palivo',d.qf]]:[]);T('n5',d.dest||(d.q==4?'Letíš':'Bez cíle'));T('n6',d.q==4&&d.eta!=null?tm(d.eta)+'  '+dist(d.dist):'');bars('n7',u?[['Nabití',d.spool,1],['Zaměření',d.calib,1]]:[]);
 W.forEach(function(x){var v=d.sw&&d.sw[x[0]];wt[x[0]].className=v?'on':'';wt[x[0]].textContent=x[1]+'\n'+(v==null?'–':v?'zapnuto':'vypnuto')});
 list('n10',u?[['weapons','Zbraně'],['engine','Motory'],['shields','Štíty'],['coolers','Chlazení'],['sensors','Radar'],['life','Podpora života'],['gravgen','Gravitace']]:[],function(l,x){var v=d.pw[x[0]];l.className='r';l.textContent=x[1];l.appendChild(el('b',v==null?'–':v?'zapnuto':'vypnuto'))});if(!u)T('n10','Nejsi v lodi.');
 var t=new Date();T('n11',t.toLocaleTimeString('cs',{hour:'2-digit',minute:'2-digit'}));T('n12',t.toLocaleDateString('cs',{weekday:'long',day:'numeric',month:'long'}))}
@@ -606,7 +607,7 @@ $('ml').onclick=function(){go(gi-1,1)};$('mr').onclick=function(){go(gi+1,1)};(f
 function mfd(d){T('mi',d.ship||'Nejsi v lodi');T('mo',d.ship?d.mode:'');for(var k in C){var v=d.pw&&d.pw[k];C[k].classList.toggle('on',v===true);C[k].classList.toggle('off',v===false);C[k].querySelector('small').textContent=v==null?'–':v?'zapnuto':'vypnuto';if(S[k])S[k].className=v==null?'':v?'on':'off'}
 list('m9',d.ship?[['coolers','Chlazení'],['sensors','Radar'],['life','Podpora života'],['gravgen','Gravitace']]:[],function(l,x){var v=d.pw[x[0]];l.className='r';l.textContent=x[1];l.appendChild(el('b',v==null?'–':v?'zapnuto':'vypnuto'))});
 bars('m1',d.ship?[['Štíty',d.shield],['Trup',d.hull]]:[]);bars('m2',d.ship?[['Vodík',d.h2],['Kvantové palivo',d.qf]]:[]);T('m3',d.ship?n(d.speed)+' m/s':'–');T('m4',d.radar==null||!d.ship?'–':n(d.radar)+' m');T('m5',d.gear);W.forEach(function(x){var v=d.sw&&d.sw[x[0]];wb[x[0]].className=v?'on':'';wb[x[0]].textContent=x[1]+'\n'+(v==null?'–':v?'zapnuto':'vypnuto')});
-T('m6',d.dest||(d.q==4?'Letíš':'Bez cíle'));T('m7',d.q==4&&d.eta!=null?n(d.eta)+' s  '+dist(d.dist):'');bars('m8',d.ship?[['Nabití',d.spool,1],['Zaměření',d.calib,1]]:[])}
+T('m6',d.dest||(d.q==4?'Letíš':'Bez cíle'));T('m7',d.q==4&&d.eta!=null?tm(d.eta)+'  '+dist(d.dist):'');bars('m8',d.ship?[['Nabití',d.spool,1],['Zaměření',d.calib,1]]:[])}
 if(L.v)full(true);
 tick();setInterval(tick,500);</script></body></html>";
     }
@@ -671,7 +672,7 @@ tick();setInterval(tick,500);</script></body></html>";
         static string Summary(Snap s)
         {
             Func<double, string> n = WebScreen.J;
-            return "Q=" + s.Q + " spool=" + n(s.Spool) + " calib=" + n(s.Calib) + " eta=" + n(s.Eta) + " op=" + s.OpMode + " nav=" + s.Nav + " zem=" + s.Landed + " radarAlt=" + n(s.Radar) + " H2=" + n(s.H2) + " QF=" + n(s.QFuel) + " stit=" + n(s.Shield) + "/" + s.ShieldGen + " trup=" + n(s.Hull)
+            return "Q=" + s.Q + " spool=" + n(s.Spool) + " calib=" + n(s.Calib) + " eta=" + n(s.Eta) + " dist=" + n(s.Dist) + " op=" + s.OpMode + " nav=" + s.Nav + " zem=" + s.Landed + " radarAlt=" + n(s.Radar) + " H2=" + n(s.H2) + " QF=" + n(s.QFuel) + " stit=" + n(s.Shield) + "/" + s.ShieldGen + " trup=" + n(s.Hull)
                 + " jidlo=" + n(s.Hunger) + " piti=" + n(s.Thirst) + " O2=" + n(s.Oxygen) + " t=" + n(s.Temp);
         }
         public byte? Leds(DateTime now) { return cfg.Opt["qled"] && cfg.Mode == OutMode.Game ? JumpLeds.Get(Now, now) : null; }
@@ -703,7 +704,7 @@ tick();setInterval(tick,500);</script></body></html>";
         public static readonly string[] List = {
             "#", "Boj", "lock", "Zaměření raketou (Enemy lock)", "missile", "Letící raketa (Missile)", "shields", "Štíty dole", "hull", "Poškozený trup",
             "#", "Let a přistání", "toolow", "Nízko nad zemí, pod 100 m (Too low, terrain)", "pullup", "Rychlé klesání, pod 40 m (Pull up)", "gearup", "Zapomenutý podvozek při přistání", "gear", "Podvozek nesouhlasí s pákou (Check gear)", "landing", "Vzlet a dosednutí",
-            "#", "Kvantový skok", "qready", "Pohon nabitý", "arrive", "Přílet za 10 sekund", "qdone", "Skok dokončen", "qled", "Kontrolky ukazují průběh skoku",
+            "#", "Kvantový skok", "qready", "Pohon nabitý", "arrive", "Přílet za 10 sekund", "qdone", "Skok dokončen", "qled", "Kontrolky ukazují průběh skoku", "qtime", "Čas do cíle v okénku přes hru",
             "#", "Loď a palivo", "radar", "Radar bez proudu (Radar offline)", "h2", "Dochází vodík", "qfuel", "Dochází kvantové palivo",
             "#", "Postava", "food", "Jídlo", "water", "Pití", "oxygen", "Kyslík", "temp", "Tělesná teplota",
             "#", "Okolí a úkoly", "armin", "Zóna příměří", "crime", "CrimeStat", "objective", "Splněný úkol", "refinery", "Hotová rafinerie",
@@ -731,6 +732,69 @@ tick();setInterval(tick,500);</script></body></html>";
         }
     }
 
+    // ---------- Cas do cile pri kvantovem skoku ----------
+    // Cas posila hra. Kdyz ho neposle (nekdy v cizim sedadle), spocita se z toho, jak ubyva vzdalenost.
+    class JumpTime
+    {
+        public bool Active, Guess; public double Left = double.NaN, Done, Total, Dist = double.NaN; public string Dest = ""; public DateTime Since;
+        DateTime end, at0; double d0, speed;
+        public void Tick(Snap s, DateTime now)
+        {
+            if (!s.Ship || s.Q != 4) { Active = false; return; }
+            if (!Active) { Active = true; Guess = false; Since = now; Left = double.NaN; Total = Done = speed = 0; at0 = DateTime.MinValue; end = DateTime.MinValue; Dest = ""; }
+            if (s.Dest != "") Dest = s.Dest; Dist = s.Dist;
+            if (!double.IsNaN(s.Eta) && s.Eta > 0) { end = now.AddSeconds(Math.Min(s.Eta, 86400)); Guess = false; }
+            else if (!double.IsNaN(s.Dist) && s.Dist > 0)
+            {
+                if (at0 == DateTime.MinValue) { at0 = now; d0 = s.Dist; }
+                else if ((now - at0).TotalSeconds >= 1)
+                {
+                    double v = (d0 - s.Dist) / (now - at0).TotalSeconds; at0 = now; d0 = s.Dist;
+                    if (v > 1000) { speed = speed == 0 ? v : speed * 0.6 + v * 0.4; end = now.AddSeconds(Math.Min(s.Dist / speed, 86400)); Guess = true; }
+                }
+            }
+            if (end == DateTime.MinValue) return;
+            Left = Math.Max(0, (end - now).TotalSeconds); Total = Math.Max(Total, (now - Since).TotalSeconds + Left); Done = Total <= 0 ? 0 : Math.Max(Done, 1 - Left / Total);
+        }
+        public string Text(DateTime now) { return double.IsNaN(Left) ? "ve skoku " + Clock((now - Since).TotalSeconds) : (Guess ? "asi " : "") + Clock(Left); }
+        public static string Clock(double s) { int t = (int)Math.Round(Math.Max(0, s)); return (t >= 3600 ? t / 3600 + ":" + (t / 60 % 60).ToString("00") : (t / 60).ToString()) + ":" + (t % 60).ToString("00"); }
+        public static string Far(double m) { return double.IsNaN(m) || m <= 0 ? "" : m >= 1e9 ? (m / 1e9).ToString("0.0") + " Gm" : m >= 1e6 ? (m / 1e6).ToString("0.0") + " Mm" : (m / 1000).ToString("0") + " km"; }
+    }
+
+    // Obycejne okno navrchu. Do hry nijak nesaha, nebere ji fokus a kliknuti jim projde.
+    class JumpWindow : Form
+    {
+        readonly bool move; string dest = "", time = "", far = ""; double done; Point grab;
+        readonly Font big = new Font("Segoe UI", 22f, FontStyle.Bold), mid = new Font("Segoe UI", 16f, FontStyle.Bold), small = new Font("Segoe UI", 9.5f);
+        public JumpWindow(bool movable)
+        {
+            move = movable; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None; Size = new Size(300, 82); BackColor = Color.FromArgb(14, 17, 22); Opacity = 0.86; Text = "Čas do cíle";
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); if (move) Cursor = Cursors.SizeAll;
+        }
+        protected override bool ShowWithoutActivation { get { return true; } }
+        // navrchu, mimo panel uloh, bez fokusu; pri behu navic pruhledne pro mys
+        protected override CreateParams CreateParams { get { var c = base.CreateParams; c.ExStyle |= 0x8 | 0x80 | 0x08000000 | 0x80000 | (move ? 0 : 0x20); return c; } }
+        // ulozene misto plati, jen kdyz je porad na nejakem monitoru; jinak nahore uprostred
+        public void Put(Point p)
+        {
+            var r = new Rectangle(p, Size); foreach (var sc in Screen.AllScreens) if (p != Point.Empty && sc.Bounds.Contains(new Point(r.X + r.Width / 2, r.Y + r.Height / 2))) { Location = p; return; }
+            var b = Screen.PrimaryScreen.Bounds; Location = new Point(b.X + (b.Width - Width) / 2, b.Y + b.Height / 12);
+        }
+        public void Set(string d, string t, string f, double part) { if (d == dest && t == time && f == far && Math.Abs(part - done) < 0.002) return; dest = d; time = t; far = f; done = part; Invalidate(); }
+        protected override void OnMouseDown(MouseEventArgs e) { grab = e.Location; }
+        protected override void OnMouseMove(MouseEventArgs e) { if (move && e.Button == MouseButtons.Left) Location = new Point(Left + e.X - grab.X, Top + e.Y - grab.Y); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.Clear(BackColor); int w = Width - 28; var one = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+            TextRenderer.DrawText(g, dest == "" ? "Kvantový skok" : dest, small, new Rectangle(14, 8, w - 80, 20), Color.FromArgb(170, 180, 192), one);
+            TextRenderer.DrawText(g, far, small, new Rectangle(14 + w - 80, 8, 80, 20), Color.FromArgb(170, 180, 192), one | TextFormatFlags.Right);
+            TextRenderer.DrawText(g, time, time.Length > 9 ? mid : big, new Rectangle(14, 27, w, 40), Color.FromArgb(120, 215, 255), one | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            using (var b = new SolidBrush(Color.FromArgb(44, 52, 62))) g.FillRectangle(b, 14, 71, w, 4);
+            using (var b = new SolidBrush(Color.FromArgb(70, 185, 240))) g.FillRectangle(b, 14, 71, (int)(w * Math.Max(0, Math.Min(1, done))), 4);
+        }
+        protected override void Dispose(bool all) { if (all) { big.Dispose(); mid.Dispose(); small.Dispose(); } base.Dispose(all); }
+    }
+
     class FeaturesForm : Form
     {
         public FeaturesForm(Settings cfg, bool panel, Action changed)
@@ -751,8 +815,13 @@ tick();setInterval(tick,500);</script></body></html>";
             int b = Math.Max(y[0], y[1]) + 8;
             var all = new Button { Text = "Zapnout vše" }; all.SetBounds(14, b, 110, 28); all.Click += delegate { bulk = true; foreach (var c in boxes) c.Checked = true; bulk = false; changed(); };
             var none = new Button { Text = "Vypnout vše" }; none.SetBounds(132, b, 110, 28); none.Click += delegate { bulk = true; foreach (var c in boxes) c.Checked = false; bulk = false; changed(); };
-            var tip = new Label { Text = "Platí hned a zapamatuje se." }; tip.SetBounds(254, b + 6, 390, 20);
-            Controls.AddRange(new Control[] { all, none, tip }); ClientSize = new Size(650, b + 40);
+            var tip = new Label { Text = "Platí hned a zapamatuje se." }; tip.SetBounds(254, b + 6, 210, 20);
+            // okenko s casem jde pri umistovani chytit mysi, jinak jim kliknuti prochazi do hry
+            JumpWindow place = null; var mv = new Button { Text = "Umístit čas do cíle…" }; mv.SetBounds(476, b, 160, 28);
+            Action stop = delegate { if (place == null) return; cfg.TimeAt = place.Location; place.Dispose(); place = null; mv.Text = "Umístit čas do cíle…"; changed(); };
+            mv.Click += delegate { if (place != null) { stop(); return; } place = new JumpWindow(true); place.Set("Přetáhni mě myší", "2:44", "12,5 Gm", 0.35); place.Put(cfg.TimeAt); place.Show(); mv.Text = "Hotovo, uložit"; };
+            FormClosed += delegate { stop(); };
+            Controls.AddRange(new Control[] { all, none, tip, mv }); ClientSize = new Size(650, b + 40);
             Theme.Apply(this); foreach (Control x in Controls) if (x.Tag != null) x.ForeColor = Theme.Accent;
         }
     }

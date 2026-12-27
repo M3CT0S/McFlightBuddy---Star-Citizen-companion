@@ -17,8 +17,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyProduct("McFlightBuddy")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
 
 namespace PanelBridge
 {
@@ -181,7 +181,7 @@ TAXI_OFF=v_salvage_focus_fracture
         public string Pass = ""; // na disku jen sifrovane pro tento ucet Windows
         public bool Sound = true; public int Volume = 25; public bool Voice = true;
         public readonly Dictionary<string, string> Say = new Dictionary<string, string> { { "lock", "Enemy lock" }, { "missile", "Missile" }, { "radar", "Radar offline" }, { "gear", "Check gear" } };
-        public string WebKey = "";
+        public string WebKey = ""; public Point TimeAt = Point.Empty; // misto okenka s casem do cile
         public readonly Dictionary<string, bool> Opt = new Dictionary<string, bool> { { "update", true }, { "web", false }, { "weblan", false }, { "panelui", false }, { "shipfx", false }, { "headset", true }, { "voicecmd", true }, { "ui.conn", true }, { "ui.sound", true }, { "ui.tools", true }, { "ui.panel", true }, { "ui.log", true } };
         public string VoiceName = "Emma", TalkKey = "", MicName = ""; public int VoiceWait = 2, Duck = 45; // "" = hlas z Windows, zadne tlacitko, vychozi mikrofon
         public string GameDir = ""; // slozka user\client\0 ve hre
@@ -206,7 +206,7 @@ TAXI_OFF=v_salvage_focus_fracture
             sb.AppendLine("output=" + Mode);
             sb.AppendLine("sound=" + Sound);
             sb.AppendLine("leds=" + Leds);
-            sb.AppendLine("volume=" + Volume);
+            sb.AppendLine("volume=" + Volume); if (TimeAt != Point.Empty) sb.AppendLine("timeat=" + TimeAt.X + "," + TimeAt.Y);
             sb.AppendLine("voice=" + Voice);
             sb.AppendLine("voicename=" + VoiceName); sb.AppendLine("voicewait=" + VoiceWait); sb.AppendLine("duck=" + Duck); sb.AppendLine("talkkey=" + TalkKey); sb.AppendLine("mic=" + MicName);
             if (GameDir != "") sb.AppendLine("gamedir=" + GameDir);
@@ -234,6 +234,7 @@ TAXI_OFF=v_salvage_focus_fracture
                 int n; bool b;
                 if (k == "output") s.Mode = v == "Keyboard" ? OutMode.Keyboard : OutMode.Game;
                 else if (k == "sound" && bool.TryParse(v, out b)) s.Sound = b;
+                else if (k == "timeat") { var xy = v.Split(new[] { ',' }); int tx, ty; if (xy.Length == 2 && int.TryParse(xy[0], out tx) && int.TryParse(xy[1], out ty)) s.TimeAt = new Point(tx, ty); }
                 else if (k == "gamedir") s.GameDir = v;
                 else if (k == "voicename") s.VoiceName = v; else if (k == "talkkey") s.TalkKey = v; else if (k == "mic") s.MicName = v;
                 else if (k == "voicewait" && int.TryParse(v, out n)) s.VoiceWait = Math.Max(0, Math.Min(5, n));
@@ -2009,12 +2010,20 @@ var mn = new ContextMenuStrip();
             catch (SocketException) { try { av.Web.Start(cfg.Opt["weblan"], 0); } catch (SocketException ex) { av.Web.Listening = 0; Note("Druhá obrazovka nejde spustit: " + ex.Message); } }
         }
         void Note(string t) { Program.Trace(t); AddLog(t); }
+        readonly JumpTime jump = new JumpTime(); JumpWindow jumpWin;
+        void ShowJump()
+        {
+            var now = DateTime.UtcNow; jump.Tick(av.Now, now);
+            if (!jump.Active || !cfg.On("qtime")) { if (jumpWin != null) { jumpWin.Dispose(); jumpWin = null; } return; }
+            bool first = jumpWin == null; if (first) { jumpWin = new JumpWindow(false); jumpWin.Put(cfg.TimeAt); }
+            jumpWin.Set(jump.Dest, jump.Text(now), JumpTime.Far(jump.Dist), jump.Done); if (first) jumpWin.Show();
+        }
         void UpdateMissile()
         {
             int m = cfg.Mode == OutMode.Game ? tele.Lamp(10) : 0;
             if (m != mislNow) { Program.Trace("kontrolka MISL: " + mislNow + " -> " + m); mislNow = m; }
             missile.Tick(m, DateTime.UtcNow);
-            if (tick % 2 == 0) av.Tick(DateTime.UtcNow);
+            if (tick % 2 == 0) { av.Tick(DateTime.UtcNow); ShowJump(); }
             bool on = cfg.Mode == OutMode.Game; bool? se = on ? tele.State("sensors") : null; int rl = on ? tele.Lamp(7) : 0;
             if (se != sensNow || rl != radrNow) { Program.Trace("radar: proud " + (se == null ? "?" : se.Value ? "ano" : "ne") + ", kontrolka RADR " + rl); sensNow = se; radrNow = rl; }
             radar.Tick(se, on ? tele.State("engines") : null, on && tele.State("jump") == true, DateTime.UtcNow);
@@ -2250,6 +2259,9 @@ var mn = new ContextMenuStrip();
             };
             var ja = new Joys.J { Id = 0, Name = "T" }; var jb = new Joys.J { Id = 1, Name = "T" }; var jl = new List<Joys.J> { ja, jb }; bool k0 = Joys.Known(jl); Joys.Learn(jl, ja, 2); Eq("joysticky: rozpoznani", "False True 2 1", k0 + " " + Joys.Known(jl) + " " + Joys.Slots["T#0"] + " " + Joys.Slots["T#1"]); Joys.Slots.Clear();
             string jw; int jn; bool jo = JoyLearn.Way(GameKeys.FromText("<ActionMaps><actionmap name='spaceship_movement'><action name='v_pitch'><rebind input='js2_y'/></action></actionmap></ActionMaps>"), out jw, out jn); Eq("joysticky: osa ze hry", "True nos lodi nahoru a dolů 2", jo + " " + jw + " " + jn);
+            var jt = new JumpTime(); Func<double, double, Snap> qs = delegate(double eta, double dist) { return new Snap { Ship = true, Q = 4, Eta = eta, Dist = dist, Dest = "Pyro" }; };
+            jt.Tick(new Snap { Ship = true, Q = 3 }, at(0)); string js = jt.Active + " "; jt.Tick(qs(164, 5e9), at(1)); js += jt.Text(at(1)) + " "; for (int i = 1; i <= 82; i++) jt.Tick(qs(164 - i, 5e9), at(1 + i)); js += jt.Text(at(83)) + " " + jt.Done.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " "; jt.Tick(new Snap { Ship = true, Q = 5 }, at(90)); Eq("skok: cas ze hry", "False 2:44 1:22 0.5 False", js + jt.Active);
+            jt.Tick(qs(double.NaN, double.NaN), at(100)); js = jt.Text(at(105)); jt.Tick(new Snap(), at(106)); for (int i = 0; i <= 10; i++) jt.Tick(qs(double.NaN, 1e10 - i * 1e8), at(110 + i)); Eq("skok: vypocet ze vzdalenosti", "ve skoku 0:05|asi 1:30|1:01:05", js + "|" + jt.Text(at(120)) + "|" + JumpTime.Clock(3665));
             string cf = Path.GetTempFileName(); File.Delete(cf); var cs = new Commands(cf); for (int i = 0; i < 3; i++) for (int t3 = 0; t3 < 3; t3++) cs.All[i].Prints.Add(Speech.Print(say3(i + 1, 1 + t3 * 0.08, i * 10 + t3))); cs.Save(); cs = new Commands(cf); File.Delete(cf);
             string res = "", wy; for (int i = 0; i < 3; i++) { var m3 = cs.Match(Speech.Print(say3(i + 1, 1.12, 77 + i)), out wy); res += (m3 == null ? "?" : m3.Name) + " "; } Eq("povely: poznani po ulozeni", "Zbraně Rakety Skenování", res.Trim()); Eq("povely: ticho", "True", (Speech.Print(say3(0, 1, 5)) == null).ToString());
             int na = 0; foreach (var x in new Commands(null).All) if (Commands.Title(x.Action) == x.Action) na++; Eq("povely: vychozi akce existuji", "0 True", na + " " + Commands.Banned("key:spaceship_general|v_self_destruct"));

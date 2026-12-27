@@ -11,6 +11,7 @@ Bezplatný pomocník do **Star Citizenu** pro Windows. Vytvořil **M3CT0S**.
 - **Logitech/Saitek Switch Panel:** páčky, otočný knoflík i kontrolky podvozku propojené s lodí
 - **Hlasová varování:** raketa, zaměření, štíty, trup, „Too low, terrain“, „Pull up“, palivo, kyslík a další
 - **Druhá obrazovka** v prohlížeči tabletu nebo telefonu: stav lodi, energie, MFD, vlastní rozložení
+- **Čas do cíle** při kvantovém skoku v okénku přes hru
 - **Klávesy ve hře:** přehled a úpravy ovládání, uložené jako profil pro hru
 - **Hlasové povely** s tlačítkem pro mluvení, zpracované jen na tvém PC
 

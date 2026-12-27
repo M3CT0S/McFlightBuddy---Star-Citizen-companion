@@ -100,6 +100,13 @@ VYBRAT HLÁŠENÍ
 Zaškrtávátky zapneš a vypneš každé hlášení zvlášť. Vypnuté nehlásí, nepíská
 ani nebliká. Platí hned a okno může zůstat otevřené při hraní.
 
+ČAS DO CÍLE
+Při kvantovém skoku se přes hru ukáže okénko s časem, cílem a vzdáleností.
+Po příletu zmizí a klikání mu nevadí, projde do hry. Posuneš ho ve Vybrat hlášení
+tlačítkem Umístit čas do cíle, tam ho i vypneš. Hra musí běžet v okně bez okrajů
+(Borderless). "asi" = hra čas neposlala, program ho počítá ze vzdálenosti.
+Když nepošle ani tu, ukáže se, jak dlouho už letíš.
+
 KLÁVESY VE HŘE
 Ukáže, co máš ve hře na klávesách a joysticku, a umí to změnit. Osy ne.
   1. Dvojklik na klávesu nebo joystick, zmáčkni nové tlačítko.
