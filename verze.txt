@@ -1,3 +1,3 @@
-1.11.1
-89c96e11522ec2b5dc23660dfedcda2ca46d2c75dbdeea6a69621cd698215bd7
-Karta Zvuk: původní zvuky jdou mezi upozorněními libovolně prohodit.
+1.12.0
+c4e7bac30f4667d865023fcbf03c76a24afbdf8a6303600dd51fabd7fe15d47e
+Karta Zvuk: ozubené kolečko u upozornění otevře jeho hlasitost, hlas, kontrolky a časovou osu, na které hlas posuneš myší.
