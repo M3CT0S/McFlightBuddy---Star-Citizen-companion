@@ -481,7 +481,7 @@ namespace Mektos
     // ---------- Casovace rafinerie ----------
     class Timers
     {
-        public class T { public int Id; public string Name; public DateTime End; public bool Told; }
+        public class T { public int Id; public string Name; public DateTime End; public bool Told; public int Total = 60; }
         public readonly List<T> All = new List<T>(); public event Action<T> Due; int next = 1; readonly string path;
         public Timers(string p)
         {
@@ -489,13 +489,13 @@ namespace Mektos
             foreach (var l in File.ReadAllLines(p, Encoding.UTF8))
             {
                 var f = l.Split(new[] { '|' }, 3); long t;
-                if (f.Length == 3 && long.TryParse(f[0], out t) && t > 0 && t < DateTime.MaxValue.Ticks) All.Add(new T { Id = next++, End = new DateTime(t, DateTimeKind.Utc), Told = f[1] == "1", Name = f[2] });
+                if (f.Length == 3 && long.TryParse(f[0], out t) && t > 0 && t < DateTime.MaxValue.Ticks) { int tot; if (f[1].Length < 3 || !int.TryParse(f[1].Substring(2), out tot) || tot < 1) tot = 60; All.Add(new T { Id = next++, End = new DateTime(t, DateTimeKind.Utc), Told = f[1].StartsWith("1"), Total = tot, Name = f[2] }); }
             }
         }
         void Save()
         {
             if (path == null) return;
-            var l = new List<string>(); foreach (var t in All) l.Add(t.End.Ticks + "|" + (t.Told ? "1" : "0") + "|" + t.Name);
+            var l = new List<string>(); foreach (var t in All) l.Add(t.End.Ticks + "|" + (t.Told ? "1" : "0") + ":" + t.Total + "|" + t.Name);
             try { Directory.CreateDirectory(Path.GetDirectoryName(path)); File.WriteAllLines(path, l.ToArray(), Encoding.UTF8); } catch (IOException) { }
         }
         // "1:30" = hodiny:minuty, "45" = minuty
@@ -509,9 +509,14 @@ namespace Mektos
         public void Add(string name, int minutes, DateTime now)
         {
             name = (name ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim(); if (name == "") name = "Rafinerie"; if (name.Length > 60) name = name.Substring(0, 60);
-            lock (All) { if (All.Count >= 50) return; All.Add(new T { Id = next++, Name = name, End = now.AddMinutes(minutes) }); All.Sort((a, b) => a.End.CompareTo(b.End)); Save(); }
+            lock (All) { if (All.Count >= 50) return; All.Add(new T { Id = next++, Name = name, Total = minutes, End = now.AddMinutes(minutes) }); All.Sort((a, b) => a.End.CompareTo(b.End)); Save(); }
         }
         public void Remove(int id) { lock (All) { All.RemoveAll(t => t.Id == id); Save(); } }
+        // co dobehlo, zatimco byl program vypnuty; davno hotove a uz ohlasene se uklidi
+        public List<T> CatchUp(DateTime now)
+        {
+            var due = new List<T>(); lock (All) { All.RemoveAll(t => t.Told && (now - t.End).TotalHours > 24); foreach (var t in All) if (!t.Told && t.End <= now) { t.Told = true; due.Add(t); } Save(); } return due;
+        }
         public void Tick(DateTime now)
         {
             var due = new List<T>();
@@ -630,7 +635,7 @@ button,.bt button,.pips button,#mfd button{border-radius:2px;background:#1a2130;
 <section id='s-pip'><h2>Energie</h2><div class='pips' id='pp'></div><button id='pr' style='width:100%;margin-top:.5rem'>Vyrovnat</button><div id='pm' role='status'></div></section>
 <section id='s-pos'><h2>Posádka</h2><div id='crew'></div></section>
 <section id='s-uko'><h2>Úkol</h2><div id='co'></div><div id='ob' style='color:#aab4af'></div></section>
-<section id='s-tez'><h2>Těžba a rafinerie</h2><h3>Signatura kamene</h3><form id='fs'><input id='sv' inputmode='numeric' aria-label='Číslo ze skeneru' placeholder='3185'><button>Určit</button></form><div id='so' style='margin-top:.5rem;font-weight:600'></div><hr><h3>Rafinerie</h3><ul id='ti'></ul><form id='ft'><input id='tn' aria-label='Název' placeholder='Stileron'><input id='tm' aria-label='Doba' placeholder='h:mm' style='max-width:5.5rem'><button>Přidat</button></form></section>
+<section id='s-tez'><h2>Těžba a časovače</h2><h3>Signatura kamene</h3><form id='fs'><input id='sv' inputmode='numeric' aria-label='Číslo ze skeneru' placeholder='3185'><button>Určit</button></form><div id='so' style='margin-top:.5rem;font-weight:600'></div><hr><h3>Executive Hangar</h3><div id='hg'></div><hr><h3>Časovače</h3><ul id='ti'></ul><form id='ft'><input id='tn' aria-label='Název' placeholder='Stileron'><input id='tm' aria-label='Doba' placeholder='h:mm' style='max-width:5.5rem'><button>Přidat</button></form><button id='kt' style='margin-top:.5rem'>Tisk karty, 30 min</button></section>
 <section id='s-che'><h2>Předletový checklist</h2><ul id='ck'></ul><form id='fc'><button id='cb'>Spustit</button></form></section>
 <section id='s-den'><h2>Dnešní let</h2><div class='r'>Příjem<b id='ea'></b></div><div class='r'>Výdaje<b id='es'></b></div><div class='r'>Bilance za hodinu<b id='eh'></b></div><div class='r'>Skoky / přistání<b id='jl'></b></div><div class='r'>Zůstatek<b id='ue'></b></div></section>
 <section id='s-hla'><h2>Hlášení</h2><ul id='lg'></ul></section>
@@ -694,10 +699,12 @@ mfd(d);extra(d);
 T('co',d.contract||'Žádný sledovaný kontrakt');T('ob',d.objective?d.objective+(d.ot?' ('+d.od+'/'+d.ot+')':''):'');bars('crew',[['Zdraví',d.health],['Kyslík',d.oxygen],['Jídlo',d.hunger],['Pití',d.thirst]]);
 T('ea',n(d.earned)+' aUEC');T('es',n(d.spent)+' aUEC');T('eh',d.perhour==null?'po 5 minutách':n(d.perhour)+' aUEC');T('jl',d.jumps+' / '+d.landings);T('ue',d.uec?n(d.uec)+' aUEC':'–');
 run=d.ckrun;T('cb',run?'Zastavit':'Spustit');list('ck',d.ck,function(l,x){l.textContent=(x[1]=='d'?'✓ ':x[1]=='a'?'▸ ':'')+x[0];l.className=x[1]});
+T('hg',d.hg);
 list('ti',d.timers,function(l,x){l.className='r';l.textContent=x[1];var b=el('b',x[2]+' '),z=el('button','×');z.setAttribute('aria-label','Smazat '+x[1]);z.style.padding='.1rem .55rem';z.onclick=function(){post('/timerdel?id='+x[0])};b.appendChild(z);l.appendChild(b)});
 list('lg',d.log,function(l,x){l.textContent=x});if(!ed&&document.activeElement.tagName!='INPUT')all.forEach(function(s){var c=s.firstChild,q=c.textContent.length+'/'+c.querySelectorAll('*').length;if(s.parentNode!=$('sto')&&s.q!=q){s.q=q;fitOne(s)}})}).catch(function(){T('ship','MEKTOS neodpovídá');T('mode','')}).then(function(){busy=false})}
 $('fc').onsubmit=function(e){e.preventDefault();post('/checklist?on='+(run?0:1))};
 $('fs').onsubmit=function(e){e.preventDefault();fetch('/sig?v='+encodeURIComponent($('sv').value.replace(/\s/g,''))+'&'+K).then(function(r){return r.text()}).then(function(t){T('so',t)})};
+$('kt').onclick=function(){post('/timer?n=Tisk%20karty&m=30')};
 $('ft').onsubmit=function(e){e.preventDefault();post('/timer?n='+encodeURIComponent($('tn').value)+'&m='+encodeURIComponent($('tm').value)).then(function(){$('tn').value=$('tm').value=''})};
 /* cela obrazovka ve stylu MFD */
 var V=el('div');V.id='mfd';V.innerHTML=""<div id='mh'><span id='mi'></span><b id='mo'></b><button id='mx'>Zpět</button></div><div id='mv'></div><div id='mm' role='status'></div><div id='mn'><button id='ml' aria-label='Předchozí obrazovka'>‹</button><div id='mt'><span id='mq'></span><i id='mk'></i></div><button id='mr' aria-label='Další obrazovka'>›</button></div>"";document.body.appendChild(V);
@@ -743,7 +750,7 @@ tick();setInterval(tick,500);</script></body></html>";
     {
         readonly Settings cfg; readonly Telemetry tele; readonly Engine engine; readonly GearGuard guard; readonly Action<string> note; readonly Func<bool> missile;
         public readonly Callouts Voice = new Callouts(); public readonly Checklist Check = new Checklist(); public readonly Diary Log = new Diary(); public readonly Timers Refinery; public readonly WebScreen Web = new WebScreen();
-        public Snap Now = new Snap(); readonly List<string> recent = new List<string>(); bool? power; double qMax, hMax; string shipWas = ""; volatile string json = "{}"; string fields = "";
+        public readonly Hangar Hangar = new Hangar(); public Snap Now = new Snap(); readonly List<string> recent = new List<string>(); bool? power; double qMax, hMax; string shipWas = ""; volatile string json = "{}"; string fields = "";
 
         public Avionics(Settings c, Telemetry t, Engine e, GearGuard g, Func<bool> inbound, Action<string> say)
         {
@@ -752,7 +759,7 @@ tick();setInterval(tick,500);</script></body></html>";
             Voice.On = cfg.On;
             Voice.Say += delegate(string id, string text) { Note(text); Speak(id); var h = Caution; if (h != null && Callouts.IsWarning(id) && cfg.On("warnled")) h(); };
             Check.Say += Speak;
-            Refinery.Due += delegate(Timers.T x) { if (!cfg.On("refinery")) return; Note("Rafinerie hotová: " + x.Name); if (cfg.Sound) Sound.Ding(); };
+            Refinery.Due += delegate(Timers.T x) { if (!cfg.On("refinery")) return; Note("Doběhlo: " + x.Name); if (cfg.Sound) Sound.Ding(); };
             Item("ck.power", "Napájení (BAT nahoru)", () => engine.SwitchOn("power")); Item("ck.engines", "Motory (ALT nahoru)", () => engine.SwitchOn("engines")); Item("ck.shields", "Štíty", () => engine.SwitchOn("shields"));
             Item("ck.radar", "Radar má proud", () => tele.State("sensors")); Item("ck.lights", "Světla", () => engine.SwitchOn("lights"));
             Item("ck.gear", "Podvozek venku", () => guard.Lever == null ? (bool?)null : guard.Lever.Value && (tele.Gear == GearState.Unknown || tele.Gear == GearState.Deployed));
@@ -818,7 +825,7 @@ tick();setInterval(tick,500);</script></body></html>";
             var l = new List<string>(); for (int i = 0; i < Check.Items.Count; i++) l.Add("[" + t(Check.Items[i].Text) + ",\"" + (Check.Active ? i == Check.At ? "a" : i < Check.At ? "d" : "" : Check.Finished ? "d" : "") + "\"]");
             o.Append(",\"ckrun\":" + (Check.Active ? "true" : "false") + ",\"ck\":[" + string.Join(",", l.ToArray()) + "]"); l.Clear();
             lock (Refinery.All) foreach (var x in Refinery.All) l.Add("[" + x.Id + "," + t(x.Name) + "," + t(Timers.Left(x, now)) + "]");
-            o.Append(",\"timers\":[" + string.Join(",", l.ToArray()) + "]"); l.Clear(); foreach (var x in recent) l.Add(t(x));
+            o.Append(",\"hg\":" + t(Hangar.Text(now)) + ",\"timers\":[" + string.Join(",", l.ToArray()) + "]"); l.Clear(); foreach (var x in recent) l.Add(t(x));
             return o.Append(",\"log\":[" + string.Join(",", l.ToArray()) + "]}").ToString();
         }
     }
@@ -833,9 +840,10 @@ tick();setInterval(tick,500);</script></body></html>";
             "#", "Kvantový skok", "qready", "Pohon nabitý", "arrive", "Přílet za 10 sekund", "qdone", "Skok dokončen", "qled", "Kontrolky ukazují průběh skoku", "qtime", "Čas do cíle v okénku přes hru",
             "#", "Loď a palivo", "radar", "Radar bez proudu (Radar offline)", "h2", "Dochází vodík", "qfuel", "Dochází kvantové palivo",
             "#", "Postava", "food", "Jídlo", "water", "Pití", "oxygen", "Kyslík", "temp", "Tělesná teplota",
-            "#", "Okolí a úkoly", "armin", "Zóna příměří", "crime", "CrimeStat", "objective", "Splněný úkol", "refinery", "Hotová rafinerie",
+            "#", "Okolí a úkoly", "armin", "Zóna příměří", "crime", "CrimeStat", "objective", "Splněný úkol", "refinery", "Hotová rafinerie a další časovače",
             "#", "Kontrolky a zvuky", "shieldled", "Štíty dole: blikají všechny kontrolky", "hullled", "Poškozený trup: bliká kontrolka L", "warnled", "N problikne oranžově při varování", "lockled", "N bliká červeně při zaměření", "cockpit", "Zvuky kokpitu při cvaknutí páčkou", "diary", "Lodní deník do souboru denik.csv",
-            "#", "Druhá obrazovka", "webpips", "Ovládání energie (pipy) z tabletu" };
+            "#", "Druhá obrazovka", "webpips", "Ovládání energie (pipy) z tabletu",
+            "#", "Program", "board", "Časovače v okénku přes hru", "boardex", "V Pyru i odpočet hangáru", "gamelog", "Číst log hry (odhlášení, blueprinty)", "splash", "Úvodní animace" };
         // tykaji se jen Switch Panelu
         public static readonly string[] PanelOnly = { "gear", "qled", "shieldled", "hullled", "warnled", "lockled", "cockpit" };
         // vsechny vety pro nabidku Prehrat: skupina, popis, id hlaseni
@@ -947,7 +955,10 @@ tick();setInterval(tick,500);</script></body></html>";
             Action stop = delegate { if (place == null) return; cfg.TimeAt = place.Location; place.Dispose(); place = null; mv.Text = "Umístit čas do cíle…"; changed(); };
             mv.Click += delegate { if (place != null) { stop(); return; } place = new JumpWindow(true); place.Set("Přetáhni mě myší", "2:44", "12,5 Gm", 0.35); place.Put(cfg.TimeAt); place.Show(); mv.Text = "Hotovo, uložit"; };
             FormClosed += delegate { stop(); };
-            Controls.AddRange(new Control[] { all, none, tip, mv }); ClientSize = new Size(650, b + 40);
+            TimeBoard bp = null; var bv = new Button { Text = "Umístit časovače…" }; bv.SetBounds(476, b + 34, 160, 28);
+            Action bstop = delegate { if (bp == null) return; cfg.BoardAt = bp.Location; bp.Dispose(); bp = null; bv.Text = "Umístit časovače…"; changed(); }; FormClosed += delegate { bstop(); };
+            bv.Click += delegate { if (bp != null) { bstop(); return; } bp = TimeBoard.Sample(cfg.BoardAt); bp.Show(); bv.Text = "Hotovo, uložit"; }; Controls.Add(bv);
+            Controls.AddRange(new Control[] { all, none, tip, mv }); ClientSize = new Size(650, b + 74);
             Theme.Apply(this); foreach (Control x in Controls) if (x.Tag != null) x.ForeColor = Theme.Accent;
         }
     }

@@ -1,3 +1,3 @@
-1.5
-5b72304e98acbd07310738599a06e224a1dd4fad968cf4d205bd9913ccc4fdbc
-program se nově jmenuje MEKTOS, nová ikona a značka
+1.6
+858386e8e4206756f779612438b91093fdbe8d15c17cc90184bd408949c749ba
+domovská obrazovka, časovače přes hru, Executive Hangar, komodity a blueprinty

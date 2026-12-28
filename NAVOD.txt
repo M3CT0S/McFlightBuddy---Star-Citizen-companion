@@ -91,7 +91,29 @@ Samotné kontrolky bez zvuku vyzkoušíš v seznamu "Zkouška kontrolek…" vpra
 nad tabulkou. Do hry se při tom nic neposílá.
 Spoléhej i na varování ve hře, program jen opakuje to, co hra pošle.
 
-HLAVNÍ OKNO
+DOMOV
+Po úvodní animaci (vypneš ji ve Vybrat hlášení, část Program) se ukáže Domov:
+  Naposledy ve hře   kdy a jak hra skončila: odhlášení, AFK, výpadek nebo pád.
+                     Odhad, kde se objevíš, je poslední navštívená stanice.
+  Executive Hangar   odpočet otevření a zavření v Pyru, světla jsou jako ve hře.
+                     Když po patchi nesedí, klikni přesně ve chvíli otevření na
+                     "Hangár se právě otevřel". Stejným tlačítkem to vrátíš.
+  Časovače           rafinerie a tisk karty (30 minut). Tisk spustíš tlačítkem, na
+                     druhé obrazovce nebo hlasem (povel Tisk karty se musí naučit).
+                     Hra tisk nikam nehlásí, sám se proto spustit neumí.
+  Zatímco jsi tu nebyl   co doběhlo, když byl program vypnutý.
+Časovače se ukazují i přes hru (v okně bez okrajů). Místo změníš v Umístit přes hru.
+Hangár se v okénku ukáže jen v Pyru.
+Odhlášení, blueprinty a hotovou rafinerii program čte ze souboru Game.log. Jen čte, nic
+nemění a nikam neposílá. Vypneš to ve Vybrat hlášení: Číst log hry.
+
+KOMODITY A BLUEPRINTY
+Komodity: ceny z UEX, hlásí je hráči a nemusí sedět. Klikni na řádek a dole uvidíš
+všechny terminály. Hledat jde podle zboží i terminálu, řadí se kliknutím na nadpis.
+Blueprinty: seznam ze Star Citizen Wiki, fajfka u těch, které máš. Získané se čtou
+z logů hry, takže starší, na které už log nezbyl, tam být nemusí.
+
+HLAVNÍ OKNO (záložka Nastavení a panel)
 Části okna sbalíš a rozbalíš kliknutím na jejich nadpis, program si to pamatuje.
 Část Switch Panel se ukáže, jen když je panel připojený, nebo přes
 "Zobrazit i bez panelu".
@@ -196,6 +218,9 @@ Výchozí klávesy hry (verze 4.10): github.com/hamlet2k/sc-mapper, Copyright (c
 hamlet2k, licence MIT.
 Číslice na druhé obrazovce: Share Tech Mono, Carrois Type Design, licence SIL OFL 1.1.
 Hlasy Emma, George a Heart: Kokoro-82M (hexgrad), licence Apache 2.0.
+
+Cyklus hangáru: exec.xyxyll.com, Copyright (c) 2026 Xyxyll, licence MIT.
+Ceny komodit: UEX, uexcorp.space. Blueprinty: Star Citizen Wiki, star-citizen.wiki.
 
 Vytvořil M3CT0S.
 

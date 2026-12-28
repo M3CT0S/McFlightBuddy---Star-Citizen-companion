@@ -17,7 +17,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("MEKTOS")]
 [assembly: System.Reflection.AssemblyProduct("MEKTOS")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.6.0.0")]
 [assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
 
 namespace Mektos
@@ -188,7 +188,7 @@ TAXI_OFF=v_salvage_focus_fracture
         public string Pass = ""; // na disku jen sifrovane pro tento ucet Windows
         public bool Sound = true; public int Volume = 25; public bool Voice = true;
         public readonly Dictionary<string, string> Say = new Dictionary<string, string> { { "lock", "Enemy lock" }, { "missile", "Missile" }, { "radar", "Radar offline" }, { "gear", "Check gear" } };
-        public string WebKey = ""; public Point TimeAt = Point.Empty; // misto okenka s casem do cile
+        public string WebKey = ""; public Point TimeAt = Point.Empty, BoardAt = Point.Empty; // misto okenka s casem do cile
         public readonly Dictionary<string, bool> Opt = new Dictionary<string, bool> { { "update", true }, { "web", false }, { "weblan", false }, { "panelui", false }, { "shipfx", false }, { "headset", true }, { "voicecmd", true }, { "ui.conn", true }, { "ui.sound", true }, { "ui.tools", true }, { "ui.pic", true }, { "ui.panel", true }, { "ui.log", true } };
         public string VoiceName = "Emma", TalkKey = "", MicName = ""; public int VoiceWait = 2, Duck = 45; // "" = hlas z Windows, zadne tlacitko, vychozi mikrofon
         public string GameDir = ""; // slozka user\client\0 ve hre
@@ -213,7 +213,7 @@ TAXI_OFF=v_salvage_focus_fracture
             sb.AppendLine("output=" + Mode);
             sb.AppendLine("sound=" + Sound);
             sb.AppendLine("leds=" + Leds);
-            sb.AppendLine("volume=" + Volume); if (TimeAt != Point.Empty) sb.AppendLine("timeat=" + TimeAt.X + "," + TimeAt.Y);
+            sb.AppendLine("volume=" + Volume); if (TimeAt != Point.Empty) sb.AppendLine("timeat=" + TimeAt.X + "," + TimeAt.Y); if (BoardAt != Point.Empty) sb.AppendLine("boardat=" + BoardAt.X + "," + BoardAt.Y);
             sb.AppendLine("voice=" + Voice);
             sb.AppendLine("voicename=" + VoiceName); sb.AppendLine("voicewait=" + VoiceWait); sb.AppendLine("duck=" + Duck); sb.AppendLine("talkkey=" + TalkKey); sb.AppendLine("mic=" + MicName);
             if (GameDir != "") sb.AppendLine("gamedir=" + GameDir);
@@ -241,7 +241,7 @@ TAXI_OFF=v_salvage_focus_fracture
                 int n; bool b;
                 if (k == "output") s.Mode = v == "Keyboard" ? OutMode.Keyboard : OutMode.Game;
                 else if (k == "sound" && bool.TryParse(v, out b)) s.Sound = b;
-                else if (k == "timeat") { var xy = v.Split(new[] { ',' }); int tx, ty; if (xy.Length == 2 && int.TryParse(xy[0], out tx) && int.TryParse(xy[1], out ty)) s.TimeAt = new Point(tx, ty); }
+                else if (k == "timeat" || k == "boardat") { var xy = v.Split(new[] { ',' }); int tx, ty; if (xy.Length == 2 && int.TryParse(xy[0], out tx) && int.TryParse(xy[1], out ty)) { if (k == "timeat") s.TimeAt = new Point(tx, ty); else s.BoardAt = new Point(tx, ty); } }
                 else if (k == "gamedir") s.GameDir = v;
                 else if (k == "voicename") s.VoiceName = v; else if (k == "talkkey") s.TalkKey = v; else if (k == "mic") s.MicName = v;
                 else if (k == "voicewait" && int.TryParse(v, out n)) s.VoiceWait = Math.Max(0, Math.Min(5, n));
@@ -1670,7 +1670,7 @@ TAXI_OFF=v_salvage_focus_fracture
             };
             panel.StateChanged += delegate(int s) { if (swWas >= 0 && s != swWas && cfg.Sound && cfg.Opt["cockpit"]) Sound.Click(); swWas = s; engine.State(s); Ui(delegate { ShowState(s); }); };
             gearTimer.Interval = 100; fast.Interval = 15; fast.Tick += delegate { UpdateGear(); if (Sound.LockLight((DateTime.UtcNow - lockAt).TotalMilliseconds) == null && Callouts.WarnLight((DateTime.UtcNow - warnAt).TotalMilliseconds) == null && !guard.Warned && demo != "warn") fast.Stop(); };
-            gearTimer.Tick += delegate { UpdateMissile(); UpdateGear(); if (++tick % 10 == 0) CheckLayout(); };
+            gearTimer.Tick += delegate { UpdateMissile(); UpdateGear(); if (++tick % 10 == 0) { CheckLayout(); ShowBoard(); } };
             Load += delegate { ready = true; ApplyMode(); tele.Start(); panel.Start(); Joys.Watch(); if (Path.DirectorySeparatorChar == '\\') talk.Start(); gearTimer.Start(); if (cfg.Opt["web"]) SetWeb(true); if (cfg.Opt["update"]) LookForUpdate(); };
             FormClosing += delegate { SaveCfg(); engine.ReleaseHeld(); engine.Flush(); gearTimer.Stop(); fast.Stop(); av.Web.Stop(); talk.On = false; Ducker.Finish(); Sound.Stop(); tele.Configure(null); panel.Leds(0); };
         }
@@ -1701,7 +1701,7 @@ TAXI_OFF=v_salvage_focus_fracture
         void PickRow(string id)
         {
             if (!secPanel.Open) { secPanel.Open = true; cfg.Opt["ui.panel"] = true; OnlyOne(secPanel); SaveCfg(); Arrange(); }
-            if (panelOn) cbLayer.SelectedIndex = Array.IndexOf(Plan.Layers, layerNow);
+            ShowPage(1); if (panelOn) cbLayer.SelectedIndex = Array.IndexOf(Plan.Layers, layerNow);
             foreach (DataGridViewRow gr in grid.Rows) if (((Row)gr.Tag).Id == id) { grid.CurrentCell = gr.Cells[2]; try { grid.FirstDisplayedScrollingRowIndex = Math.Max(0, gr.Index - 2); } catch (InvalidOperationException) { } break; }
         }
         void Arrange()
@@ -1712,7 +1712,45 @@ TAXI_OFF=v_salvage_focus_fracture
             bool fill = p && secPanel.Open; int h = secLog.Open ? 130 + Section.Head : Section.Head;
             secPanel.Dock = fill ? DockStyle.Fill : DockStyle.Top; secLog.Dock = fill ? DockStyle.Bottom : secLog.Open ? DockStyle.Fill : DockStyle.Top;
             if (!fill) secPanel.Height = Section.Head; if (secLog.Dock != DockStyle.Fill) secLog.Height = h;
-            Controls.SetChildIndex(fill ? secPanel : secLog, 0); Controls.SetChildIndex(fill ? secLog : secPanel, 1); ResumeLayout(true);
+            work.Controls.SetChildIndex(fill ? secPanel : secLog, 0); work.Controls.SetChildIndex(fill ? secLog : secPanel, 1); ResumeLayout(true);
+        }
+        readonly System.Windows.Forms.Panel work = new System.Windows.Forms.Panel(); Control[] pages; HomeView home; static readonly string[] pageNames = { "Domov", "Nastavení a panel", "Komodity", "Blueprinty" }; readonly Button[] pageButtons = new Button[4];
+        readonly GameLog glog = new GameLog(Path.Combine(Program.DataDir, "hra.txt")); TimeBoard board; bool boardOn;
+        void ShowPage(int n)
+        {
+            for (int i = 0; i < pages.Length; i++) { pages[i].Visible = i == n; Theme.Paint(pageButtons[i], i == n, Theme.Accent); }
+            pages[n].BringToFront(); var t = pages[n] as TablePage; if (t != null) t.Enter1();
+        }
+        void PrintCard() { av.Refinery.Add("Tisk karty", 30, DateTime.UtcNow); Note("Časovač tisku karty běží, 30 minut."); if (home != null) home.Invalidate(); }
+        void WireHome()
+        {
+            foreach (var t in av.Refinery.CatchUp(DateTime.UtcNow)) home.Away.Add("Doběhlo " + When.Day(t.End, DateTime.UtcNow) + ": " + t.Name);
+            home.Card.Click += delegate { PrintCard(); };
+            home.Ref.Click += delegate { int m = Timers.Minutes(home.Time1.Text); if (m == 0) { MessageBox.Show(this, "Dobu napiš jako hodiny:minuty, třeba 1:30, nebo jen minuty.", Program.Title); return; } av.Refinery.Add(home.Name1.Text, m, DateTime.UtcNow); home.Invalidate(); };
+            home.Sync.Click += delegate { if (av.Hangar.Mine) av.Hangar.Reset(); else if (MessageBox.Show(this, "Zezelenalo právě teď poslední světlo a hangár se otevřel? Odpočet se srovná podle tohoto okamžiku.", Program.Title, MessageBoxButtons.YesNo) == DialogResult.Yes) av.Hangar.Sync(DateTime.UtcNow); home.Invalidate(); };
+            home.Place.Click += delegate
+            {
+                if (board != null && boardOn) { cfg.BoardAt = board.Location; board.Dispose(); board = null; boardOn = false; home.Place.Text = "Umístit přes hru…"; SaveCfg(); return; }
+                if (board != null) board.Dispose(); board = TimeBoard.Sample(cfg.BoardAt); board.Show(); boardOn = true; home.Place.Text = "Hotovo, uložit";
+            };
+            av.Hangar.Load(); var since = glog.Closed;
+            glog.News += delegate(string k, GameLog.Item x) { Ui(delegate { if (k == "bp") Note("Nový blueprint: " + x.Name); else if (cfg.On("refinery")) { Note("Hra hlásí hotovou rafinerii: " + x.Name); if (cfg.Sound) Sound.Ding(); } }); };
+            // seznam se sklada az po precteni logu; pri uplne prvnim spusteni neni s cim porovnavat
+            glog.Ready = delegate { Ui(delegate { if (since == DateTime.MinValue) return; lock (glog) { foreach (var x in glog.Refined) if (x.At > since) home.Away.Add("Hotová rafinerie: " + x.Name + ", " + When.Day(x.At, DateTime.UtcNow)); foreach (var x in glog.Prints) if (x.At > since) home.Away.Add("Nový blueprint: " + x.Name); } home.Invalidate(); }); };
+            Load += delegate
+            {
+                if (Path.DirectorySeparatorChar == '\\') glog.Start(GameClient, delegate { return cfg.On("gamelog"); }, cfg.Process);
+                ThreadPool.QueueUserWorkItem(delegate { try { string t = Encoding.UTF8.GetString(Updater.Get("main/hangar.txt")); Ui(delegate { if (av.Hangar.Read(t)) av.Hangar.Save(); }); } catch (Exception ex) { Program.Trace("hangar.txt: " + ex.Message); } });
+            };
+            FormClosing += delegate { glog.Save(DateTime.UtcNow); if (board != null) board.Dispose(); };
+        }
+        // jednou za vterinu: domovska obrazovka a okenko pres hru
+        void ShowBoard()
+        {
+            var now = DateTime.UtcNow; glog.See(av.Now, now); if (home.Visible) home.Invalidate(); if (boardOn) return;
+            var l = cfg.On("board") && Path.DirectorySeparatorChar == '\\' && string.Equals(Native.ForegroundProcess(), cfg.Process, StringComparison.OrdinalIgnoreCase) ? TimeBoard.Pick(av.Refinery, av.Hangar, cfg.On("boardex") && av.Now.Place.StartsWith("Pyro"), now) : new List<TimeBoard.Line>();
+            if (l.Count == 0) { if (board != null) { board.Dispose(); board = null; } return; }
+            bool first = board == null; if (first) board = new TimeBoard(false); board.Set(l); if (first) { board.Put(cfg.BoardAt); board.Show(); }
         }
         void ShowJoys()
         {
@@ -1755,7 +1793,7 @@ TAXI_OFF=v_salvage_focus_fracture
         {
             string why; var c = cmds.Match(p, out why); if (c == null) { Note("Hlas: " + why); if (cfg.Sound) Sound.Refused(); return; }
             string label = "Hlas „" + c.Name + "“"; Program.Trace(label + " " + why);
-            if (c.Action.StartsWith("api:")) { var a = GameAction.Find(c.Action.Substring(4)); if (a != null) engine.Do(a, label); return; }
+            if (c.Action == "app:card") { PrintCard(); return; } if (c.Action.StartsWith("api:")) { var a = GameAction.Find(c.Action.Substring(4)); if (a != null) engine.Do(a, label); return; }
             var k = Commands.Key(c.Action); if (k == null) return; string key = Pips.Key(k, GameClient()); var co = GameKeys.ToCombo(key);
             string err = co == null ? "ve hře na to není klávesa, doplň ji v Hlas a povely" : engine.Tap(co, k.Label.Contains("(Hold)") ? 600 : 90); if (err != "" && cfg.Sound) Sound.Refused();
             Note(label + " → " + k.Label + (err == "" ? "" : " – NEPROVEDENO: " + err));
@@ -1786,7 +1824,7 @@ TAXI_OFF=v_salvage_focus_fracture
             var lbHint = new Label { Text = "Šedé = ze společného", ForeColor = Theme.Dim }; lbHint.SetBounds(440, 44, 168, 20);
             cbLayer.SelectedIndexChanged += delegate { view = Plan.Layers[cbLayer.SelectedIndex]; ShowActions(); };
             lbPanel.SetBounds(216, 34, 170, 20); lbPanel.Text = "○ Bez Switch Panelu"; lbPanel.ForeColor = Theme.Dim; lbJoy.SetBounds(392, 34, 336, 20); lbJoy.ForeColor = Theme.Dim; lbJoy.AutoEllipsis = true;
-            btShow.SetBounds(572, 5, 156, 26); btShow.Click += delegate { cfg.Opt["panelui"] = !cfg.Opt["panelui"]; SaveCfg(); Arrange(); };
+            btShow.SetBounds(572, 5, 156, 26); btShow.Click += delegate { cfg.Opt["panelui"] = !cfg.Opt["panelui"]; SaveCfg(); Arrange(); if (cfg.Opt["panelui"]) ShowPage(1); };
             lbOut.SetBounds(216, 10, 350, 20); lbOut.AutoEllipsis = true;
             leds.SetBounds(736, 8, 112, 36); new ToolTip().SetToolTip(leds, "Kontrolky na panelu: levá, příďová, pravá");
             rbKey.Text = "Klávesnice (záloha)"; rbKey.SetBounds(400, 8, 150, 24); rbKey.Checked = cfg.Mode == OutMode.Keyboard;
@@ -1855,10 +1893,13 @@ var mn = new ContextMenuStrip();
             FillGrid();
 
             log.Dock = DockStyle.Fill; log.IntegralHeight = false; secLog.Body.Controls.Add(log); secPanel.Body.Controls.Add(grid); secPanel.Body.Controls.Add(top);
-            Controls.Add(secPanel); Controls.Add(secLog); Controls.Add(secPic); Controls.Add(tools); Controls.Add(snd); Controls.Add(conn); Controls.Add(bar);
+            foreach (var c in new Control[] { secPanel, secLog, secPic, tools, snd, conn }) work.Controls.Add(c);
+            pages = new Control[] { home = new HomeView(av, glog, av.Hangar), work, new GoodsPage(), new BluePage(glog) }; var tabs = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = 36 };
+            for (int i = 0; i < pages.Length; i++) { int k = i; pages[i].Dock = DockStyle.Fill; pages[i].Visible = i == 0; Controls.Add(pages[i]); var b = new Button { Text = pageNames[i] }; b.SetBounds(12 + i * 152, 2, 146, 28); b.Click += delegate { ShowPage(k); }; tabs.Controls.Add(b); pageButtons[i] = b; }
+            Controls.Add(tabs); Controls.Add(bar); WireHome();
             var foot = new Label { Dock = DockStyle.Bottom, Height = 22, Text = "verze " + Updater.Mine.ToString(3) + "   ·   vytvořil M3CT0S", TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 10, 0) }; Controls.Add(foot);
-            Theme.Apply(this); Theme.Paint(btUpdate, true, Theme.Warn); lbJoy.ForeColor = foot.ForeColor = Theme.Dim;
-            string[] ids = { "ui.conn", "ui.sound", "ui.tools", "ui.pic", "ui.panel", "ui.log" }; var secs = new[] { conn, snd, tools, secPic, secPanel, secLog }; fixedBars = new Control[] { bar, foot, conn, snd, tools, secPic };
+            Theme.Apply(this); Theme.Paint(btUpdate, true, Theme.Warn); ShowPage(0); lbJoy.ForeColor = foot.ForeColor = Theme.Dim;
+            string[] ids = { "ui.conn", "ui.sound", "ui.tools", "ui.pic", "ui.panel", "ui.log" }; var secs = new[] { conn, snd, tools, secPic, secPanel, secLog }; fixedBars = new Control[] { bar, tabs, foot, conn, snd, tools, secPic };
             for (int i = 0; i < ids.Length; i++) { string id = ids[i]; var se = secs[i]; se.Open = cfg.Opt[id]; se.Style(); se.Toggled += delegate { cfg.Opt[id] = se.Open; if (se.Open) OnlyOne(se); SaveCfg(); Arrange(); }; }
             OnlyOne(secPic);
             mn.Opening += delegate { mn.Items[0].Visible = PanelUi; };
@@ -2145,7 +2186,7 @@ var mn = new ContextMenuStrip();
             if (v <= mine) return null;
             return new Release { Version = v.Build == 0 ? v.Major + "." + v.Minor : v.Major + "." + v.Minor + "." + v.Build, Hash = h, News = l.Length > 2 ? l[2].Trim() : "" };
         }
-        static byte[] Get(string path)
+        public static byte[] Get(string path)
         {
             // stary .NET sam od sebe TLS 1.2 nepouzije
             System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072;
@@ -2247,8 +2288,9 @@ var mn = new ContextMenuStrip();
             if (Path.DirectorySeparatorChar == '\\' && Renamed()) return 0;
             if (!TakeSingle()) { Trace("uz bezi"); MessageBox.Show("MEKTOS už běží. Najdeš ho na hlavním panelu, nebo ho ukonči ve Správci úloh."); return 1; }
             Trace("vytvarim okno");
-            var f = new MainForm();
-            f.Shown += delegate { Trace("okno zobrazeno"); };
+            Thread intro = null; try { if (Settings.Load(Settings.DefaultPath).On("splash")) intro = Splash.Run(); } catch (Exception ex) { Trace("animace: " + ex.Message); }
+            var f = new MainForm(); if (intro != null) intro.Join(2500);
+            f.Shown += delegate { Trace("okno zobrazeno"); f.Activate(); };
             Application.Run(f);
             Trace("konec");
             return 0;
@@ -2271,6 +2313,23 @@ var mn = new ContextMenuStrip();
         {
             bool ok = want == got; if (!ok) fails++;
             Console.WriteLine((ok ? "OK   " : "FAIL ") + name + (ok ? "" : ": cekano [" + want + "] dostal [" + got + "]"));
+        }
+        static void SelfHome(Func<double, DateTime> at)
+        {
+            var h = new Hangar(); TimeSpan l; int n; Func<double, string> hs = delegate(double min) { bool o = h.Open(h.Anchor.AddMinutes(min), out l, out n); return (o ? "O" : "Z") + n + "/" + Math.Round(l.TotalMinutes); };
+            Eq("hangar", "O5/65 O4/52 O0/3 Z0/119 Z1/90 Z4/5 O5/64 Z4/1", hs(0) + " " + hs(13) + " " + hs(62) + " " + hs(66) + " " + hs(95) + " " + hs(180) + " " + hs(186) + " " + hs(-1));
+            Eq("hangar: soubor", "True False False 2026", h.Read("2026-12-30T10:00:00Z\n3900000\n7200000") + " " + h.Read("x\n1\n2") + " " + h.Read("2026-12-30T10:00:00Z\n5\n5") + " " + h.Anchor.Year); h.Mine = true; Eq("hangar: vlastni ma prednost", "False True", h.Read("2026-12-29T10:00:00Z\n3900000\n7200000") + " " + h.Read("2026-12-31T10:00:00Z\n3900000\n7200000"));
+            var g = new GameLog(null); string pu = "<2026-12-27T20:37:00.000Z> [Notice] <Join PU> address[x] shard[y]", tail = " gamerules=\"SC_Default\" remoteAddr=1 view=\"eCVS_InGame\"";
+            Func<string, string> run = delegate(string x) { g.ExitAt = DateTime.MinValue; g.Begin(); foreach (var q in x.Split(new[] { '\n' })) g.Line(q); g.Finish(); return g.ExitKind; };
+            Eq("log: konce", "afk sam zavreno pad spojeni", run(pu + "\n<2026-12-27T21:18:03.958Z> [Notice] <Channel Disconnected> cause=30028 reason=\"Remote Disconnect - player inactive\"" + tail) + " " + run(pu + "\n<2026-12-27T21:19:03.958Z> [Notice] <Channel Disconnected> cause=30016 reason=\"Remote Disconnect - Player requested disconnect\"" + tail) + " " + run(pu + "\n<2026-12-27T21:20:03.958Z> [Notice] <SystemQuit> CSystem::Quit invoked with - cause=30016, reason=User closed the application, x") + " " + run(pu + "\n<2026-12-27T21:21:03.958Z> neco") + " " + run(pu + "\n<2026-12-27T21:22:03.958Z> [Notice] <Channel Disconnected> cause=30009 reason=\"timeout\"" + tail));
+            string bpl = "<2026-11-22T19:40:07.606Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Received Blueprint: Pulse \"Blacklist\" Pistol: \" [183] to queue."; g.Line(bpl); g.Line(bpl); g.Line("<2026-12-26T20:27:55.606Z> [Notice] <SHUDEvent_OnNotification> Added notification \"A Refinery Work Order has been Completed at Checkmate: \" [119] to queue.");
+            Eq("log: blueprint a rafinerie", "1 Pulse \"Blacklist\" Pistol / Checkmate", g.Prints.Count + " " + g.Prints[0].Name + " / " + g.Refined[0].Name);
+            Eq("log: stanice", "Checkmate|HUR-L1|Levski|Pyro Gateway (Nyx)|", GameLog.Nice("RR_P2_L4") + "|" + GameLog.Nice("RR_HUR_L1") + "|" + GameLog.Nice("Nyx_Levski") + "|" + GameLog.Nice("RR_JP_NyxPyro") + "|" + GameLog.Nice("INVALID_LOCATION_ID"));
+            g.See(new Snap { InGame = true, Armistice = true, Place = "Pyro System › Pyro › Monox" }, at(0)); string st = g.Station; g.See(new Snap { InGame = true, Armistice = true, Place = "Pyro System › Pyro › Orbituary" }, at(1)); Eq("log: stanice z telemetrie", " Orbituary", st + " " + g.Station);
+            var u = Uex.Best(Uex.Read("{\"status\":\"ok\",\"data\":[{\"commodity_name\":\"Gold\",\"terminal_name\":\"A\",\"price_buy\":10,\"scu_buy\":0,\"price_sell\":0,\"date_modified\":1798377640},{\"commodity_name\":\"Gold\",\"terminal_name\":\"B\",\"price_buy\":12.5,\"scu_buy\":7,\"price_sell\":0,\"date_modified\":1},{\"commodity_name\":\"Gold\",\"terminal_name\":\"\\u010c\",\"price_buy\":0,\"price_sell\":20,\"date_modified\":null}]}")); Eq("uex", "B Č 7.5", u[0].Buy.Where + " " + u[0].Sell.Where + " " + u[0].Gain.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var bl = new List<Blue.B>(); Blue.Read("{\"data\":[{\"output_name\":\"Omnisky III\",\"craft_time_seconds\":540,\"is_available_by_default\":false,\"ingredients\":[{\"name\":\"Agricium\",\"quantity_scu\":0.5,\"quantity\":null},{\"name\":\"Hadanite\",\"quantity\":7}],\"output\":{\"type_label\":\"Weapon Gun\"}}]}", bl); Eq("blueprint", "Omnisky III|Weapon Gun|9:00|Hadanite 7×", bl[0].Name + "|" + bl[0].Kind + "|" + bl[0].Time + "|" + bl[0].Needs.Substring(bl[0].Needs.IndexOf("Had")));
+            string f = Path.GetTempFileName(); File.Delete(f); var t = new Timers(f); t.Add("Stileron", 90, at(0)); t.Add("Tisk karty", 30, at(0)); t = new Timers(f); var c = t.CatchUp(at(3600)); Eq("casovace: mezitim", "1 Tisk karty 0 90", c.Count + " " + c[0].Name + " " + t.CatchUp(at(3601)).Count + " " + t.All[1].Total);
+            var pk = TimeBoard.Pick(t, h, false, at(1800 + 60)); Eq("casovace: okenko", "Tisk karty=hotovo Stileron=59:00", pk[0].Name + "=" + pk[0].Time + " " + pk[1].Name + "=" + pk[1].Time); t = new Timers(f); t.CatchUp(at(200000)); Eq("casovace: uklid", "1", t.All.Count.ToString()); File.Delete(f);
         }
         static void Avi(Func<double, DateTime> at)
         {
@@ -2328,6 +2387,7 @@ var mn = new ContextMenuStrip();
             Eq("obrazek: knoflik", "OFF L START ", PanelView.KnobAt(1 << 13) + " " + PanelView.KnobAt(1 << 15 | 3) + " " + PanelView.KnobAt(1 << 17) + " " + PanelView.KnobAt(-1));
             string ar = Path.Combine(Path.GetTempPath(), "mektos_" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(Path.Combine(ar, "PanelBridge")); File.WriteAllText(Path.Combine(ar, "PanelBridge", "nastaveni.ini"), "a");
             string an = Program.Pick(ar); Eq("prejmenovani: nastaveni", "MEKTOS True False MEKTOS", Path.GetFileName(an) + " " + File.Exists(Path.Combine(an, "nastaveni.ini")) + " " + Directory.Exists(Path.Combine(ar, "PanelBridge")) + " " + Path.GetFileName(Program.Pick(ar))); Directory.Delete(ar, true);
+            SelfHome(at);
             string cf = Path.GetTempFileName(); File.Delete(cf); var cs = new Commands(cf); for (int i = 0; i < 3; i++) for (int t3 = 0; t3 < 3; t3++) cs.All[i].Prints.Add(Speech.Print(say3(i + 1, 1 + t3 * 0.08, i * 10 + t3))); cs.Save(); cs = new Commands(cf); File.Delete(cf);
             string res = "", wy; for (int i = 0; i < 3; i++) { var m3 = cs.Match(Speech.Print(say3(i + 1, 1.12, 77 + i)), out wy); res += (m3 == null ? "?" : m3.Name) + " "; } Eq("povely: poznani po ulozeni", "Zbraně Rakety Skenování", res.Trim()); Eq("povely: ticho", "True", (Speech.Print(say3(0, 1, 5)) == null).ToString());
             int na = 0; foreach (var x in new Commands(null).All) if (Commands.Title(x.Action) == x.Action) na++; Eq("povely: vychozi akce existuji", "0 True", na + " " + Commands.Banned("key:spaceship_general|v_self_destruct"));

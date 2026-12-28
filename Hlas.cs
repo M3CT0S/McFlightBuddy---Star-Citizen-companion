@@ -271,25 +271,27 @@ namespace Mektos
             "Zbraně", "api:v_set_guns_mode", "Rakety", "key:seat_general|v_set_missile_mode", "Skenování", "api:v_set_scan_mode", "Kvantum", "api:auto_quantum", "Letový režim", "api:v_set_flight_mode", "Těžba", "api:v_set_mining_mode", "Salvage", "api:v_set_salvage_mode",
             "Klamný cíl", "key:spaceship_defensive|v_weapon_countermeasure_decoy_launch", "Rušení", "key:spaceship_defensive|v_weapon_countermeasure_noise_launch", "Radar ping", "api:v_invoke_ping",
             "Energie do štítů", "key:spaceship_power|v_engineering_assignment_shields_max", "Energie do motorů", "key:spaceship_power|v_engineering_assignment_engine_max", "Energie do zbraní", "key:spaceship_power|v_engineering_assignment_weapons_max", "Vyrovnat energii", "key:spaceship_power|v_engineering_assignment_reset",
-            "Připravit loď", "api:v_flightready", "Žádost o přistání", "api:v_atc_request", "Hvězdná mapa", "api:v_starmap" };
+            "Připravit loď", "api:v_flightready", "Žádost o přistání", "api:v_atc_request", "Hvězdná mapa", "api:v_starmap", "Tisk karty", "app:card" };
         // nevratne nebo nebezpecne veci hlasem spustit nejde, preslech by stal lod
         public static bool Banned(string action) { foreach (var x in new[] { "self_destruct", "eject", "emergency_exit", "jettison", "suicide" }) if (action.Contains(x)) return true; return false; }
         public Commands(string file)
         {
-            path = file;
+            path = file; bool v2 = false;
             if (path != null && File.Exists(path))
             {
                 Cmd c = null; foreach (var l in File.ReadAllLines(path, Encoding.UTF8))
                 {
                     var f = l.Split(new[] { '\t' }); if (f.Length == 3 && f[0] == "povel" && !Banned(f[2])) { c = new Cmd { Name = f[1], Action = f[2] }; All.Add(c); }
                     else if (f.Length == 2 && f[0] == "otisk" && c != null) try { c.Prints.Add(Speech.Unpack(f[1])); } catch (FormatException) { }
+                    else if (l == "verze\t2") v2 = true;
                 }
+                if (!v2) All.Add(new Cmd { Name = "Tisk karty", Action = "app:card" }); // novinka verze 1.6, jen jednou
             }
             else for (int i = 0; i < defaults.Length; i += 2) All.Add(new Cmd { Name = defaults[i], Action = defaults[i + 1] });
         }
         public void Save()
         {
-            if (path == null) return; var o = new List<string>(); foreach (var c in All) { o.Add("povel\t" + c.Name + "\t" + c.Action); foreach (var p in c.Prints) o.Add("otisk\t" + Speech.Pack(p)); }
+            if (path == null) return; var o = new List<string> { "verze\t2" }; foreach (var c in All) { o.Add("povel\t" + c.Name + "\t" + c.Action); foreach (var p in c.Prints) o.Add("otisk\t" + Speech.Pack(p)); }
             Directory.CreateDirectory(Path.GetDirectoryName(path)); File.WriteAllLines(path, o.ToArray(), Encoding.UTF8);
         }
         public static double Spread(Cmd c) { double s = 0; int n = 0; for (int i = 0; i < c.Prints.Count; i++) for (int j = i + 1; j < c.Prints.Count; j++) { s += Speech.Dist(c.Prints[i], c.Prints[j]); n++; } return n == 0 ? 0 : s / n; }
@@ -307,6 +309,7 @@ namespace Mektos
         }
         public static string Title(string action)
         {
+            if (action == "app:card") return "MEKTOS: časovač tisku karty (30 min)";
             if (action.StartsWith("api:")) { var a = GameAction.Find(action.Substring(4)); return a == null ? action : a.Title; }
             var k = Key(action); return k == null ? action : GameKeys.Group(k.Map) + ": " + k.Label;
         }

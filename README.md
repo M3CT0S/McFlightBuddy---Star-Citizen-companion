@@ -14,6 +14,9 @@ Bezplatný pomocník do **Star Citizenu** pro Windows. Vytvořil **M3CT0S**. Dř
 - **Druhá obrazovka** v prohlížeči tabletu nebo telefonu: stav lodi, energie, MFD, vlastní rozložení
 - **Čas do cíle** při kvantovém skoku v okénku přes hru
 - **Klávesy ve hře:** přehled a úpravy ovládání, uložené jako profil pro hru
+- **Domovská obrazovka:** jak a kde jsi naposledy skončil, kde se nejspíš objevíš a co mezitím doběhlo
+- **Časovače přes hru:** rafinerie, tisk karet a cyklus Executive Hangaru, přežijí i vypnutí programu
+- **Komodity a blueprinty:** ceny z [UEX](https://uexcorp.space), přehled získaných blueprintů podle [Star Citizen Wiki](https://star-citizen.wiki)
 - **Hlasové povely** s tlačítkem pro mluvení, zpracované jen na tvém PC
 
 Bez panelu fungují varování, druhá obrazovka, klávesy i povely.
@@ -37,7 +40,7 @@ Soubor `McFlightBuddy.exe` je tu jen pro aktualizaci starších verzí. Je stejn
 
 ## Soukromí
 
-Používá oficiální telemetrii hry, nečte její paměť. Data ze hry ani zvuk z mikrofonu nikam neposílá. Na internet se připojuje jen kvůli dotazu na novou verzi, a ten jde vypnout.
+Používá oficiální telemetrii hry, nečte její paměť. Data ze hry ani zvuk z mikrofonu nikam neposílá. Pro domovskou obrazovku a blueprinty čte soubor `Game.log`, jen na tvém PC a jde to vypnout. Na internet se připojuje kvůli nové verzi a času hangáru (GitHub) a po otevření příslušné záložky stáhne ceny z UEX nebo seznam blueprintů ze Star Citizen Wiki.
 
 ## Kontakt
 
