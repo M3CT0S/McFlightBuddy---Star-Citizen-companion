@@ -17,7 +17,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("MEKTOS")]
 [assembly: System.Reflection.AssemblyProduct("MEKTOS")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.8.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.8.1.0")]
 [assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
 
 namespace Mektos
@@ -214,7 +214,7 @@ TAXI_OFF=v_salvage_focus_fracture
             sb.AppendLine("sound=" + Sound);
             sb.AppendLine("leds=" + Leds);
             sb.AppendLine("volume=" + Volume); if (TimeAt != Point.Empty) sb.AppendLine("timeat=" + TimeAt.X + "," + TimeAt.Y); if (BoardAt != Point.Empty) sb.AppendLine("boardat=" + BoardAt.X + "," + BoardAt.Y);
-            sb.AppendLine("hudalpha=" + HudAlpha); sb.AppendLine("hudgrid=" + HudGrid); var ic = System.Globalization.CultureInfo.InvariantCulture; foreach (var h in Hud) sb.AppendLine("hud." + h.Key + "=" + h.Value.X.ToString("0.00000", ic) + ";" + h.Value.Y.ToString("0.00000", ic) + ";" + h.Value.Size + ";" + h.Value.Alpha + ";" + h.Value.Snap);
+            sb.AppendLine("hudalpha=" + HudAlpha); sb.AppendLine("hudgrid=" + HudGrid); var ic = System.Globalization.CultureInfo.InvariantCulture; foreach (var h in Hud) sb.AppendLine("hud." + h.Key + "=" + h.Value.X.ToString("0.00000", ic) + ";" + h.Value.Y.ToString("0.00000", ic) + ";" + h.Value.Size + ";" + h.Value.Alpha + ";" + h.Value.Snap + ";" + h.Value.Wide);
             sb.AppendLine("voice=" + Voice);
             sb.AppendLine("voicename=" + VoiceName); sb.AppendLine("voicewait=" + VoiceWait); sb.AppendLine("duck=" + Duck); sb.AppendLine("talkkey=" + TalkKey); sb.AppendLine("mic=" + MicName);
             if (GameDir != "") sb.AppendLine("gamedir=" + GameDir);
@@ -248,7 +248,7 @@ TAXI_OFF=v_salvage_focus_fracture
                 {
                     var q = v.Split(new[] { ';' }); double hx, hy; int hs; var ic = System.Globalization.CultureInfo.InvariantCulture; var fl = System.Globalization.NumberStyles.Float;
                     if (q.Length >= 3 && double.TryParse(q[0], fl, ic, out hx) && double.TryParse(q[1], fl, ic, out hy) && int.TryParse(q[2], out hs) && hx >= 0 && hx <= 1 && hy >= 0 && hy <= 1) s.Hud[k.Substring(4)] = new HudPos { X = hx, Y = hy, Size = Math.Max(50, Math.Min(250, hs)) };
-                    int ha, hn; if (q.Length == 5 && s.Hud.ContainsKey(k.Substring(4)) && int.TryParse(q[3], out ha) && int.TryParse(q[4], out hn)) { s.Hud[k.Substring(4)].Alpha = ha <= 0 ? 0 : Math.Max(30, Math.Min(100, ha)); s.Hud[k.Substring(4)].Snap = hn & 15; }
+                    int ha, hn, hw; if (q.Length >= 5 && s.Hud.ContainsKey(k.Substring(4)) && int.TryParse(q[3], out ha) && int.TryParse(q[4], out hn)) { s.Hud[k.Substring(4)].Alpha = ha <= 0 ? 0 : Math.Max(30, Math.Min(100, ha)); s.Hud[k.Substring(4)].Snap = hn & 15; if (q.Length > 5 && int.TryParse(q[5], out hw)) s.Hud[k.Substring(4)].Wide = Math.Max(30, Math.Min(250, hw)); }
                 }
                 else if (k == "gamedir") s.GameDir = v;
                 else if (k == "voicename") s.VoiceName = v; else if (k == "talkkey") s.TalkKey = v; else if (k == "mic") s.MicName = v;
@@ -1760,7 +1760,7 @@ TAXI_OFF=v_salvage_focus_fracture
         void EditOverlay()
         {
             if (editor != null) { editor.Activate(); return; } overlay.Close(); overlay.Editing = true; editor = new OverlayEditor(cfg, SaveCfg); if (features != null && !features.IsDisposed) features.Close();
-            editor.FormClosed += delegate { editor = null; overlay.Editing = false; Activate(); }; editor.Show();
+            editor.FormClosed += delegate { editor = null; overlay.Editing = false; if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); }; editor.Show();
         }
         // petkrat za vterinu: slozi, co ma overlay ukazat
         void ShowOverlay()
@@ -2370,7 +2370,8 @@ var mn = new ContextMenuStrip();
             var dt = new Deaths(null); for (int i = 0; i < 5; i++) dt.See(new Snap { InGame = true, Health = 1, Place = i < 4 ? "Pyro › Bloom" : "Klinika" }, at(i * 3)); dt.Add(new Snap { Contract = "K" }, at(12.5)); dt.Add(new Snap(), at(13)); Eq("smrt", "1 Pyro › Bloom pěšky K", dt.All.Count + " " + dt.Last.Place + " " + dt.Last.What + " " + dt.Last.Contract);
             Eq("overlay: tazeni za okraj", "150 125 50 250 120", HudWindow.Stretch(100, new Size(200, 80), 2, 100, 0) + " " + HudWindow.Stretch(100, new Size(200, 80), 8, 0, 20) + " " + HudWindow.Stretch(100, new Size(200, 80), 1, 190, 0) + " " + HudWindow.Stretch(100, new Size(200, 80), 2, 900, 0) + " " + HudWindow.Stretch(100, new Size(200, 80), 5, -40, 0));
             var bs = OverlayEditor.Beside(new Rectangle(1700, 900, 200, 80), new Size(280, 280), new Rectangle(0, 0, 1920, 1080), new Rectangle(800, 300, 280, 400)); Eq("overlay: nastaveni vedle prvku", "1408 792", bs.X + " " + bs.Y);
-            var c = new Settings(); c.Hud["q"] = new HudPos { X = .1, Y = .2, Size = 90, Alpha = 55, Snap = 13 }; f = Path.GetTempFileName(); c.Save(f); c = Settings.Load(f); File.Delete(f); Eq("overlay: nastaveni prvku", "55 13", c.Hud["q"].Alpha + " " + c.Hud["q"].Snap);
+            var c = new Settings(); c.Hud["q"] = new HudPos { X = .1, Y = .2, Size = 90, Alpha = 55, Snap = 13, Wide = 45 }; f = Path.GetTempFileName(); c.Save(f); c = Settings.Load(f); File.Delete(f); Eq("overlay: nastaveni prvku", "55 13 45", c.Hud["q"].Alpha + " " + c.Hud["q"].Snap + " " + c.Hud["q"].Wide);
+            var sd = HudData.Sample(); bool higher = true; foreach (var it in HudItem.All) if (it.H(sd, Math.Max(80, it.W * 45 / 100)) <= it.H(sd, it.W)) { higher = false; Console.WriteLine("nizky " + it.Id); } Eq("overlay: na vysku", "True", higher.ToString());
         }
         static void SelfOverlay(Func<double, DateTime> at)
         {
@@ -2381,7 +2382,7 @@ var mn = new ContextMenuStrip();
             g.Line(n + "Minor Injury Detected - Left arm - Tier 3 Treatment Required : \" [41] to queue."); g.Line(n + "Severe Injury Detected - Head - Tier 1 Treatment Required : \" [42] to queue."); o = g.Hurt.Count + " " + g.Hurt["Levá ruka"] + g.Hurt["Hlava"]; g.Line(at1 + "weapon_attach_hand_left] Elapsed[1]"); o += " " + g.HelmetOff; g.Line(at1 + "helmethook_attach] Elapsed[1]"); o += " " + g.HelmetOff; g.Line(at1 + "Armor_Helmet] Elapsed[1]"); o += " " + g.HelmetOff; g.Line(n + "Medical Bed: The bed has restored your health and reset your BDL. Use the Treatment tab\" [5] to queue."); Eq("log: zraneni a helma", "2 31 True True False 0", o + " " + g.Hurt.Count);
             int ln; Eq("overlay: prichytavani", "0 900 460 437", OverlayEditor.Stick(5, 100, new[] { 0, 500, 1000 }, 20, 7, out ln) + " " + OverlayEditor.Stick(895, 100, new[] { 0, 500, 1000 }, 20, 7, out ln) + " " + OverlayEditor.Stick(463, 60, new[] { 0, 1000 }, 20, 7, out ln) + " " + OverlayEditor.Stick(437, 60, new[] { 0, 1000 }, 0, 7, out ln));
             var c = new Settings(); c.Hud["q"] = new HudPos { X = 0.25, Y = 1, Size = 130 }; c.HudAlpha = 70; string f = Path.GetTempFileName(); c.Save(f); var c2 = Settings.Load(f); File.Delete(f); Eq("overlay: ulozeni", "0.25 1 130 70 False True", (c2.Hud["q"].X + " " + c2.Hud["q"].Y + " " + c2.Hud["q"].Size + " " + c2.HudAlpha + " " + c2.On("hudled") + " " + c2.On("hudalt")).Replace(',', '.'));
-            Eq("overlay: poloha", "860,1040 200x40", HudWindow.Area(HudItem.All[3], new HudPos { X = .5, Y = 1 }, new HudData(), new Rectangle(0, 0, 1920, 1080)).Location.ToString().Replace("{X=", "").Replace("Y=", "").Replace("}", "") + " " + HudItem.All[3].W + "x" + HudItem.All[3].H(null));
+            Eq("overlay: poloha", "860,1040 200x40", HudWindow.Area(HudItem.All[3], new HudPos { X = .5, Y = 1 }, new HudData(), new Rectangle(0, 0, 1920, 1080)).Location.ToString().Replace("{X=", "").Replace("Y=", "").Replace("}", "") + " " + HudItem.All[3].W + "x" + HudItem.All[3].H(null, 200));
             var j = new JumpTime(); for (int i = 0; i <= 20; i++) j.Tick(new Snap { Ship = true, Q = 4, Dest = "X", Dist = 1e10 - i * 5e7, Eta = 40 - i * 0.2 }, at(i * 0.2)); Eq("skok: rychlost", "250 Mm/s", JumpTime.Fast(j.Speed));
             var m = Places.Build("{\"data\":[{\"id\":7,\"space_station_name\":\"Checkmate Station\",\"star_system_name\":\"Pyro\",\"is_refinery\":1},{\"id\":8,\"city_name\":\"Area 18\",\"star_system_name\":\"Stanton\",\"planet_name\":\"ArcCorp\"}]}", "{\"data\":[{\"name\":\"Checkmate Station\",\"star_system_name\":\"Pyro\",\"orbit_name\":\"Monox L4\",\"has_clinic\":1}]}", "{\"data\":[{\"id_terminal\":7,\"commodity_name\":\"Gold\",\"terminal_name\":\"a\",\"price_buy\":10},{\"id_terminal\":8,\"commodity_name\":\"Gold\",\"terminal_name\":\"b\",\"price_sell\":25}]}", "{\"data\":[{\"id_terminal\":7,\"id_category\":23,\"price_buy\":5},{\"id_terminal\":7,\"id_category\":3,\"price_buy\":5}]}"); var k = m[Places.Key("Checkmate")]; Eq("cil skoku", "Pyro, Monox L4|klinika, rafinerie|štíty|Gold 10||Gold 25", k.Where + "|" + k.Services + "|" + k.Parts + "|" + k.Buy + "|" + k.Sell + "|" + m[Places.Key("Area 18")].Sell);
             var mi = Missions.Read("{\"data\":{\"uuid\":\"x\",\"reward_min\":20000,\"reward_max\":0,\"reputation_gained\":[{\"scope\":\"A\",\"amount\":200,\"faction\":\"Foxwell\"}],\"reward_items\":[{\"item\":{\"name\":\"MG Scrip\"},\"amount\":4}],\"enemy_count_min\":15,\"enemy_count_max\":21,\"blueprints\":[{\"name\":\"BP_POOL\",\"items\":[{\"item\":{\"name\":\"Fridan\"}},{\"name\":\"Tepilo\"}]}]}}"); o = ""; foreach (var x in Missions.Lines(mi, new[] { "Fridan" })) o += x[1] + "|"; Eq("kontrakt: odmeny", "20000 aUEC|4× MG Scrip|+200 Foxwell|15 až 21|možných 2, chybí ti 1: Tepilo|", o.Replace(",000", "000").Replace("\u00a0", "").Replace("20 000", "20000")); o = ""; foreach (var x in Missions.Lines(Missions.Read("{\"data\":{\"reward_min\":null,\"blueprints\":null,\"reputation_gained\":null}}"), new string[0])) o += x[1]; Eq("kontrakt: bez castky", "částku ukáže mobiGlas", o);

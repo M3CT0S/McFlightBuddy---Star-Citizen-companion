@@ -138,8 +138,9 @@ otevře tabulka na správném řádku a tam funkci změníš.
 OVERLAY (prvky přes hru)
 Hra musí běžet v okně bez okrajů (Borderless). Klikání okénkům nevadí, projde do hry.
 Nastavení a panel, Nástroje, Upravit overlay: prvky přetáhneš myší kamkoli na hlavním
-monitoru, zaškrtnutím je zapneš a vypneš. Velikost změníš tažením za okraj nebo kolečkem.
-Klikni na prvek a vedle něj se ukáže nastavení jen pro něj: velikost, krytí, k čemu se
+monitoru, zaškrtnutím je zapneš a vypneš. Tažením za bok změníš šířku a obsah se přeskládá
+třeba na výšku. Tažením za roh, nahoře, dole nebo kolečkem změníš velikost.
+Klikni na prvek a vedle něj se ukáže nastavení jen pro něj: velikost, šířka, krytí, k čemu se
 má přichytávat (okraje a střed obrazovky, ostatní prvky, mřížka, nebo vůbec), vystředění
 a výchozí stav. Šipky posouvají o 1 px, se Shiftem o 10. Esc nebo Hotovo uloží.
   Kvantový skok      čas do cíle, vzdálenost a skutečná rychlost skoku. "asi" = hra čas

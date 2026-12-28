@@ -200,48 +200,74 @@ namespace Mektos
     // ---------- Prvky overlaye ----------
     class HudItem
     {
-        public string Id, Opt, Name; public int W; public double X, Y; public Func<HudData, int> H; public Func<HudData, bool> Live; public Func<HudData, string> Key; public Action<Graphics, HudData, int, int> Paint;
+        public string Id, Opt, Name; public int W; public double X, Y; public Func<HudData, int, int> H; public Func<HudData, bool> Live; public Func<HudData, string> Key; public Action<Graphics, HudData, int, int> Paint;
         static readonly Color blue = Color.FromArgb(147, 197, 253), line = Color.FromArgb(30, 41, 59), red = Color.FromArgb(255, 82, 74);
+        static readonly Graphics ruler = Graphics.FromImage(new Bitmap(1, 1));
         static void T(Graphics g, string t, float size, bool bold, Color c, float x, float y, float w, float h, int align, bool wrap)
         {
             using (var f = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel)) using (var b = new SolidBrush(c)) using (var s = new StringFormat(wrap ? 0 : StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, Alignment = align == 0 ? StringAlignment.Near : align == 1 ? StringAlignment.Center : StringAlignment.Far, LineAlignment = wrap ? StringAlignment.Near : StringAlignment.Center }) g.DrawString(t, f, b, new RectangleF(x, y, w, h), s);
         }
+        // vyska textu zalomeneho do dane sirky, nejvys par radku
+        static int Tall(string t, float size, bool bold, int w, int max) { using (var f = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel)) { float one = ruler.MeasureString("Mg", f).Height, all = ruler.MeasureString(t == "" ? "M" : t, f, Math.Max(20, w)).Height; return (int)Math.Ceiling(Math.Min(all, one * max)) + 1; } }
         static void Bar(Graphics g, float x, float y, float w, double part, Color c) { using (var b = new SolidBrush(line)) g.FillRectangle(b, x, y, w, 4); using (var b = new SolidBrush(c)) g.FillRectangle(b, x, y, (float)(w * Math.Max(0, Math.Min(1, part))), 4); }
-        static int Lines(string t, int per) { return Math.Max(1, Math.Min(3, (t.Length + per - 1) / per)); }
         static void Helmet(Graphics g, float x, float y, float k, Color c)
         {
             using (var p = new GraphicsPath()) using (var b = new SolidBrush(c)) { p.AddArc(x, y, 36 * k, 36 * k, 180, 180); p.AddLine(x + 36 * k, y + 18 * k, x + 36 * k, y + 30 * k); p.AddLine(x + 30 * k, y + 38 * k, x + 6 * k, y + 38 * k); p.AddLine(x + 6 * k, y + 38 * k, x, y + 30 * k); p.CloseFigure(); g.FillPath(b, p); }
             using (var v = new SolidBrush(Color.FromArgb(24, 8, 10))) g.FillRectangle(v, x + 7 * k, y + 13 * k, 22 * k, 11 * k); using (var pen = new Pen(c, 2 * k)) g.DrawLine(pen, x + 10 * k, y + 22 * k, x + 24 * k, y + 14 * k);
         }
+        // popisek a hodnota: na sirku vedle sebe, na vysku pod sebou. g = null jen zmeri
+        static int Rows(Graphics g, List<string[]> l, int w, int y)
+        {
+            bool tall = w < 240; int vx = tall ? 12 : 86, vw = w - vx - 10;
+            foreach (var x in l) { if (tall) { if (g != null) T(g, x[0], 11, false, Theme.Dim, 12, y, w - 24, 16, 0, false); y += 16; } else if (g != null) T(g, x[0], 12, false, Theme.Dim, 12, y, 74, 17, 0, true); int h = Tall(x[1], 12, false, vw, 4); if (g != null) T(g, x[1], 12, false, Theme.Text, vx, y, vw, h, 0, true); y += h + 3; } return y;
+        }
+        static int Contract(Graphics g, HudData d, int w)
+        {
+            bool tall = w < 240; int y = 7, h = Tall(d.Contract, 14, true, w - 24, tall ? 3 : 1); if (g != null) T(g, d.Contract, 14, true, Theme.Text, 12, y, w - 24, h, 0, true); y += h + 1; h = Tall(d.Goal, 13, false, w - 24, tall ? 4 : 2); if (g != null) T(g, d.Goal, 13, false, blue, 12, y, w - 24, h, 0, true); y += h + 3; string e = d.Count + (d.Ends == "" ? "" : "   " + d.Ends);
+            if (tall) { if (g != null) { T(g, d.Giver, 12, false, Theme.Dim, 12, y, w - 24, 18, 0, false); T(g, e.Trim(), 12, true, Theme.Text, 12, y + 18, w - 24, 18, 0, false); } y += 40; } else { if (g != null) { T(g, d.Giver, 12, false, Theme.Dim, 12, y, w - 160, 20, 0, false); T(g, e, 12, true, Theme.Text, w - 152, y, 140, 20, 2, false); } y += 24; }
+            if (d.CLines.Count == 0) return y + 4; if (g != null) using (var p = new Pen(line)) g.DrawLine(p, 12, y, w - 12, y); return Rows(g, d.CLines, w, y + 5) + 4;
+        }
+        // seznam: tucny radek a pod nim dva drobnejsi
+        static int Listing(Graphics g, string head, List<string[]> l, int w, bool hunt)
+        {
+            if (g != null) T(g, head, 12, false, Theme.Dim, 12, 5, w - 24, 18, 0, false); int y = 26, n = 0, m = w < 240 ? 3 : 1;
+            foreach (var x in l)
+            {
+                if (n++ == 6) break; string a = hunt ? "★ " + x[0] : x[0]; int h = Tall(a, 13, true, w - 24, m); if (g != null) T(g, a, 13, true, hunt ? Theme.Warn : Theme.Text, 12, y, w - 24, h, 0, true); y += h;
+                if (x[1] != "") { h = Tall(x[1], 12, false, w - 24, hunt ? 3 : m); if (g != null) T(g, x[1], 12, false, hunt ? x[1] == "materiál máš" ? Theme.Good : Theme.Text : blue, 12, y, w - 24, h, 0, true); y += h; }
+                if (x.Length > 2 && x[2] != "") { h = Tall(x[2], 11, false, w - 24, m); if (g != null) T(g, x[2], 11, false, x[2].StartsWith("★") ? Theme.Warn : Theme.Dim, 12, y, w - 24, h, 0, true); y += h; } y += 5;
+            }
+            return y + 3;
+        }
+        static int Hurts(Graphics g, HudData d, int w) { int y = 5; foreach (var x in d.Hurt) { int h = Tall(x[2], 12, false, w - 24, 5); if (g != null) { T(g, x[0], 14, true, Theme.Text, 12, y, w - 70, 22, 0, false); T(g, x[1], 14, true, x[1] == "T3" ? Theme.Warn : red, w - 62, y, 50, 22, 2, false); T(g, x[2], 12, false, red, 12, y + 21, w - 24, h, 0, true); } y += 21 + h + 4; } return y + 3; }
+        static int Dead(Graphics g, HudData d, int w) { string[] x = d.Death ?? new[] { "", "" }; int h = Tall(x[0], 14, true, w - 24, w < 200 ? 4 : 2), y = 24; if (g != null) { T(g, "Poslední smrt", 12, false, Theme.Dim, 12, 5, w - 24, 18, 0, false); T(g, x[0], 14, true, Theme.Text, 12, y, w - 24, h, 0, true); } y += h; h = Tall(x[1], 12, false, w - 24, 3); if (g != null) T(g, x[1], 12, false, Theme.Dim, 12, y, w - 24, h, 0, true); return y + h + 6; }
+        static int Goal(Graphics g, HudData d, int w) { int h = Tall(d.DName, 15, true, w - 24, w < 240 ? 3 : 1); if (g != null) T(g, d.DName, 15, true, blue, 12, 7, w - 24, h, 0, true); return Rows(g, d.DLines, w, 11 + h) + 4; }
+        static string Join(List<string[]> l) { string k = ""; foreach (var x in l) k += string.Join("/", x) + "|"; return k; }
         public static readonly HudItem[] All = {
-            new HudItem { Id = "q", Opt = "qtime", Name = "Kvantový skok", W = 320, X = .5, Y = .09, H = d => 88, Live = d => d.Jump, Key = d => d.JDest + d.JTime + d.JDist + d.JSpeed + (int)(d.JDone * 300), Paint = delegate(Graphics g, HudData d, int w, int h) {
-                T(g, d.JDest == "" ? "Kvantový skok" : d.JDest, 13, false, Theme.Dim, 12, 6, w - 24, 20, 0, false); T(g, d.JTime, 34, true, blue, 12, 28, 180, 42, 0, false); T(g, d.JDist, 16, true, Theme.Text, w - 142, 28, 130, 20, 2, false); T(g, d.JSpeed, 14, false, Theme.Dim, w - 142, 50, 130, 20, 2, false); Bar(g, 14, h - 11, w - 28, d.JDone, blue); } },
-            new HudItem { Id = "t", Opt = "board", Name = "Časovače", W = 250, X = .985, Y = .2, H = d => 10 + 34 * Math.Max(1, d.Timers.Count), Live = d => d.Timers.Count > 0, Key = delegate(HudData d) { string k = ""; foreach (var x in d.Timers) k += x.Name + x.Time + (int)(x.Done * 200); return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
-                int y = 6; foreach (var x in d.Timers) { var c = x.Ready ? Theme.Good : blue; T(g, x.Name, 13, false, Theme.Text, 12, y, w - 104, 24, 0, false); T(g, x.Time, 16, true, c, w - 104, y, 92, 24, 2, false); Bar(g, 14, y + 26, w - 28, x.Done, c); y += 34; } } },
-            new HudItem { Id = "alt", Opt = "hudalt", Name = "Výška a klesání", W = 230, X = .74, Y = .5, H = d => 98, Live = d => d.Alt, Key = d => (int)d.Height + "/" + (int)d.Climb + d.Sea + d.Danger, Paint = delegate(Graphics g, HudData d, int w, int h) {
-                var c = d.Danger ? red : Theme.Text; T(g, "Nad terénem", 12, false, Theme.Dim, 12, 5, 100, 18, 0, false); T(g, d.Height >= 10000 ? (d.Height / 1000).ToString("0.0") + " km" : d.Height.ToString("N0") + " m", 32, true, c, 12, 22, w - 24, 40, 0, false);
-                T(g, Math.Abs(d.Climb) < 0.5 ? "0 m/s" : (d.Climb < 0 ? "▼ " : "▲ ") + Math.Abs(d.Climb).ToString("N0") + " m/s", 18, true, d.Danger ? red : d.Climb < -0.5 ? Theme.Warn : d.Climb > 0.5 ? Theme.Good : Theme.Dim, 12, 64, 96, 26, 0, false); T(g, d.Sea, 11, false, Theme.Dim, 104, 66, w - 114, 24, 2, false); } },
-            new HudItem { Id = "led", Opt = "hudled", Name = "Kontrolky", W = 200, X = .5, Y = .015, H = d => 40, Live = d => true, Key = d => d.Leds.ToString(), Paint = delegate(Graphics g, HudData d, int w, int h) {
-                int[] led = { 2, 1, 4 }; string[] n = { "L", "N", "R" }; for (int i = 0; i < 3; i++) { string s = LedView.Name(d.Leds, led[i]); bool off = s == "zhasnuta"; Color c = s == "zelena" ? Color.FromArgb(70, 220, 95) : s == "cervena" ? Color.FromArgb(255, 60, 50) : s == "oranzova" ? Color.FromArgb(255, 160, 30) : Color.FromArgb(48, 51, 56); int x = 24 + i * 65; using (var b = new SolidBrush(c)) g.FillEllipse(b, x, 9, 22, 22); T(g, n[i], 12, true, off ? Theme.Dim : Color.Black, x - 4, 9, 30, 22, 1, false); } } },
-            new HudItem { Id = "air", Opt = "hudair", Name = "Dusíš se bez helmy", W = 190, X = .5, Y = .2, H = d => 54, Live = d => d.Air, Key = d => d.Blink.ToString(), Paint = delegate(Graphics g, HudData d, int w, int h) {
-                Helmet(g, 12, 8, 1, d.Blink ? red : Color.FromArgb(90, 30, 32)); T(g, "Dusíš se", 17, true, red, 58, 6, w - 66, 22, 0, false); T(g, "Nasaď helmu", 13, false, Theme.Text, 58, 27, w - 66, 20, 0, false); } },
-            new HudItem { Id = "inj", Opt = "hudinj", Name = "Zranění", W = 330, X = .015, Y = .72, H = d => 10 + 42 * Math.Max(1, d.Hurt.Count), Live = d => d.Hurt.Count > 0, Key = delegate(HudData d) { string k = ""; foreach (var x in d.Hurt) k += x[0] + x[1]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
-                int y = 5; foreach (var x in d.Hurt) { T(g, x[0], 14, true, Theme.Text, 12, y, 150, 22, 0, false); T(g, x[1], 14, true, x[1] == "T3" ? Theme.Warn : red, w - 62, y, 50, 22, 2, false); T(g, x[2], 12, false, red, 12, y + 20, w - 24, 18, 0, false); y += 42; } } },
-            new HudItem { Id = "con", Opt = "hudcon", Name = "Sledovaný kontrakt", W = 320, X = .985, Y = .5, H = delegate(HudData d) { int h = 92; foreach (var x in d.CLines) h += Lines(x[1], 34) * 17 + 3; return h + (d.CLines.Count > 0 ? 6 : 0); }, Live = d => d.Contract != "", Key = delegate(HudData d) { string k = d.Contract + d.Goal + d.Count + d.Ends; foreach (var x in d.CLines) k += x[1]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
-                T(g, d.Contract, 14, true, Theme.Text, 12, 6, w - 24, 22, 0, false); T(g, d.Goal, 13, false, blue, 12, 28, w - 24, 36, 0, true); T(g, d.Giver, 12, false, Theme.Dim, 12, 66, w - 150, 20, 0, false); T(g, d.Count + (d.Ends == "" ? "" : "   " + d.Ends), 12, true, Theme.Text, w - 152, 66, 140, 20, 2, false);
-                int y = 92; if (d.CLines.Count > 0) using (var p = new Pen(line)) g.DrawLine(p, 12, y - 2, w - 12, y - 2); foreach (var x in d.CLines) { int n = Lines(x[1], 34) * 17; T(g, x[0], 12, false, Theme.Dim, 12, y + 2, 74, 17, 0, true); T(g, x[1], 12, false, Theme.Text, 86, y + 2, w - 94, n + 2, 0, true); y += n + 3; } } },
-            new HudItem { Id = "all", Opt = "huddeals", Name = "Přijaté kontrakty", W = 320, X = .985, Y = .8, H = d => 32 + 56 * Math.Max(1, Math.Min(6, d.Deals.Count)), Live = d => d.Deals.Count > 0, Key = delegate(HudData d) { string k = ""; foreach (var x in d.Deals) k += x[0] + x[1] + x[2]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
-                T(g, "Přijaté kontrakty: " + d.Deals.Count, 12, false, Theme.Dim, 12, 5, w - 24, 18, 0, false); int y = 26, n = 0; foreach (var x in d.Deals) { if (n++ == 6) break; T(g, x[0], 13, true, Theme.Text, 12, y, w - 24, 19, 0, false); T(g, x[1], 12, false, blue, 12, y + 18, w - 24, 17, 0, false); T(g, x[2], 11, false, x[2].StartsWith("★") ? Theme.Warn : Theme.Dim, 12, y + 34, w - 24, 16, 0, false); y += 56; } } },
-            new HudItem { Id = "hunt", Opt = "hudhunt", Name = "Lov blueprintů", W = 300, X = .015, Y = .5, H = d => 32 + 38 * Math.Max(1, Math.Min(6, d.HuntL.Count)), Live = d => d.HuntL.Count > 0, Key = delegate(HudData d) { string k = ""; foreach (var x in d.HuntL) k += x[0] + x[1]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
-                T(g, "Lovíš", 12, false, Theme.Dim, 12, 5, w - 24, 18, 0, false); int y = 26, n = 0; foreach (var x in d.HuntL) { if (n++ == 6) break; T(g, "★ " + x[0], 13, true, Theme.Warn, 12, y, w - 24, 19, 0, false); T(g, x[1], 12, false, x[1] == "materiál máš" ? Theme.Good : Theme.Text, 12, y + 18, w - 24, 17, 0, false); y += 38; } } },
-            new HudItem { Id = "dead", Opt = "huddeath", Name = "Místo poslední smrti", W = 280, X = .015, Y = .9, H = d => 66, Live = d => d.Death != null, Key = d => d.Death[0] + d.Death[1], Paint = delegate(Graphics g, HudData d, int w, int h) {
-                T(g, "Poslední smrt", 12, false, Theme.Dim, 12, 5, w - 24, 18, 0, false); T(g, d.Death[0], 14, true, Theme.Text, 12, 22, w - 24, 20, 0, false); T(g, d.Death[1], 12, false, Theme.Dim, 12, 42, w - 24, 18, 0, false); } },
-            new HudItem { Id = "dest", Opt = "huddest", Name = "Co je v cíli skoku", W = 360, X = .015, Y = .3, H = delegate(HudData d) { int h = 40; foreach (var x in d.DLines) h += Lines(x[1], 40) * 17 + 4; return h; }, Live = d => d.DLines.Count > 0, Key = delegate(HudData d) { string k = d.DName; foreach (var x in d.DLines) k += x[1]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
-                T(g, d.DName, 15, true, blue, 12, 6, w - 24, 24, 0, false); int y = 34; foreach (var x in d.DLines) { int n = Lines(x[1], 40) * 17; T(g, x[0], 12, false, Theme.Dim, 12, y, 74, 17, 0, true); T(g, x[1], 12, false, Theme.Text, 86, y, w - 96, n + 2, 0, true); y += n + 4; } } } };
+            new HudItem { Id = "q", Opt = "qtime", Name = "Kvantový skok", W = 320, X = .5, Y = .09, H = (d, w) => w < 240 ? 138 : 88, Live = d => d.Jump, Key = d => d.JDest + d.JTime + d.JDist + d.JSpeed + (int)(d.JDone * 300), Paint = delegate(Graphics g, HudData d, int w, int h) {
+                string n = d.JDest == "" ? "Kvantový skok" : d.JDest;
+                if (w < 240) { T(g, n, 13, false, Theme.Dim, 12, 6, w - 24, 20, 0, false); T(g, d.JTime, w < 150 ? 26 : 34, true, blue, 12, 28, w - 20, 42, 0, false); T(g, d.JDist, 16, true, Theme.Text, 12, 72, w - 24, 22, 0, false); T(g, d.JSpeed, 14, false, Theme.Dim, 12, 94, w - 24, 20, 0, false); }
+                else { T(g, n, 13, false, Theme.Dim, 12, 6, w - 24, 20, 0, false); T(g, d.JTime, 34, true, blue, 12, 28, w - 140, 42, 0, false); T(g, d.JDist, 16, true, Theme.Text, w - 142, 28, 130, 20, 2, false); T(g, d.JSpeed, 14, false, Theme.Dim, w - 142, 50, 130, 20, 2, false); } Bar(g, 14, h - 11, w - 28, d.JDone, blue); } },
+            new HudItem { Id = "t", Opt = "board", Name = "Časovače", W = 250, X = .985, Y = .2, H = (d, w) => 10 + (w < 190 ? 54 : 34) * Math.Max(1, d.Timers.Count), Live = d => d.Timers.Count > 0, Key = delegate(HudData d) { string k = ""; foreach (var x in d.Timers) k += x.Name + x.Time + (int)(x.Done * 200); return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
+                int y = 6; bool tall = w < 190; foreach (var x in d.Timers) { var c = x.Ready ? Theme.Good : blue; if (tall) { T(g, x.Name, 12, false, Theme.Text, 12, y, w - 24, 18, 0, false); T(g, x.Time, 17, true, c, 12, y + 19, w - 24, 24, 0, false); Bar(g, 14, y + 45, w - 28, x.Done, c); y += 54; } else { T(g, x.Name, 13, false, Theme.Text, 12, y, w - 104, 24, 0, false); T(g, x.Time, 16, true, c, w - 104, y, 92, 24, 2, false); Bar(g, 14, y + 26, w - 28, x.Done, c); y += 34; } } } },
+            new HudItem { Id = "alt", Opt = "hudalt", Name = "Výška a klesání", W = 230, X = .74, Y = .5, H = (d, w) => w < 210 ? 116 : 98, Live = d => d.Alt, Key = d => (int)d.Height + "/" + (int)d.Climb + d.Sea + d.Danger, Paint = delegate(Graphics g, HudData d, int w, int h) {
+                var c = d.Danger ? red : Theme.Text; T(g, "Nad terénem", 12, false, Theme.Dim, 12, 5, w - 24, 18, 0, false); T(g, d.Height >= 10000 ? (d.Height / 1000).ToString("0.0") + " km" : d.Height.ToString("N0") + " m", w < 125 ? 20 : w < 150 ? 24 : 32, true, c, 12, 22, w - 20, 40, 0, false);
+                T(g, Math.Abs(d.Climb) < 0.5 ? "0 m/s" : (d.Climb < 0 ? "▼ " : "▲ ") + Math.Abs(d.Climb).ToString("N0") + " m/s", 18, true, d.Danger ? red : d.Climb < -0.5 ? Theme.Warn : d.Climb > 0.5 ? Theme.Good : Theme.Dim, 12, 64, w < 210 ? w - 20 : 96, 26, 0, false); if (w < 210) T(g, w < 125 ? d.Sea.Replace("od moře ", "moře ") : d.Sea, w < 125 ? 10 : 11, false, Theme.Dim, 12, 90, w - 16, 20, 0, false); else T(g, d.Sea, 11, false, Theme.Dim, 104, 66, w - 114, 24, 2, false); } },
+            new HudItem { Id = "led", Opt = "hudled", Name = "Kontrolky", W = 200, X = .5, Y = .015, H = (d, w) => w < 110 ? 124 : 40, Live = d => true, Key = d => d.Leds.ToString(), Paint = delegate(Graphics g, HudData d, int w, int h) {
+                int[] led = { 2, 1, 4 }; string[] n = { "L", "N", "R" }; bool tall = w < 110; for (int i = 0; i < 3; i++) { string s = LedView.Name(d.Leds, led[i]); bool off = s == "zhasnuta"; Color c = s == "zelena" ? Color.FromArgb(70, 220, 95) : s == "cervena" ? Color.FromArgb(255, 60, 50) : s == "oranzova" ? Color.FromArgb(255, 160, 30) : Color.FromArgb(48, 51, 56); int x = tall ? w / 2 - 11 : 24 + i * (w - 70) / 2, y = tall ? 12 + i * 39 : 9; using (var b = new SolidBrush(c)) g.FillEllipse(b, x, y, 22, 22); T(g, n[i], 12, true, off ? Theme.Dim : Color.Black, x - 4, y, 30, 22, 1, false); } } },
+            new HudItem { Id = "air", Opt = "hudair", Name = "Dusíš se bez helmy", W = 190, X = .5, Y = .2, H = (d, w) => w < 160 ? 100 : 54, Live = d => d.Air, Key = d => d.Blink.ToString(), Paint = delegate(Graphics g, HudData d, int w, int h) {
+                bool tall = w < 160; Helmet(g, tall ? w / 2 - 18 : 12, 8, 1, d.Blink ? red : Color.FromArgb(90, 30, 32)); if (tall) { T(g, "Dusíš se", 16, true, red, 4, 50, w - 8, 22, 1, false); T(g, "Nasaď helmu", 12, false, Theme.Text, 4, 72, w - 8, 20, 1, false); } else { T(g, "Dusíš se", 17, true, red, 58, 6, w - 66, 22, 0, false); T(g, "Nasaď helmu", 13, false, Theme.Text, 58, 27, w - 66, 20, 0, false); } } },
+            new HudItem { Id = "inj", Opt = "hudinj", Name = "Zranění", W = 330, X = .015, Y = .72, H = (d, w) => Hurts(null, d, w), Live = d => d.Hurt.Count > 0, Key = d => Join(d.Hurt), Paint = delegate(Graphics g, HudData d, int w, int h) { Hurts(g, d, w); } },
+            new HudItem { Id = "con", Opt = "hudcon", Name = "Sledovaný kontrakt", W = 320, X = .985, Y = .5, H = (d, w) => Contract(null, d, w), Live = d => d.Contract != "", Key = d => d.Contract + d.Goal + d.Count + d.Ends + Join(d.CLines), Paint = delegate(Graphics g, HudData d, int w, int h) { Contract(g, d, w); } },
+            new HudItem { Id = "all", Opt = "huddeals", Name = "Přijaté kontrakty", W = 320, X = .985, Y = .8, H = (d, w) => Listing(null, "", d.Deals, w, false), Live = d => d.Deals.Count > 0, Key = d => Join(d.Deals), Paint = delegate(Graphics g, HudData d, int w, int h) { Listing(g, "Přijaté kontrakty: " + d.Deals.Count, d.Deals, w, false); } },
+            new HudItem { Id = "hunt", Opt = "hudhunt", Name = "Lov blueprintů", W = 300, X = .015, Y = .5, H = (d, w) => Listing(null, "", d.HuntL, w, true), Live = d => d.HuntL.Count > 0, Key = d => Join(d.HuntL), Paint = delegate(Graphics g, HudData d, int w, int h) { Listing(g, "Lovíš", d.HuntL, w, true); } },
+            new HudItem { Id = "dead", Opt = "huddeath", Name = "Místo poslední smrti", W = 280, X = .015, Y = .9, H = (d, w) => Dead(null, d, w), Live = d => d.Death != null, Key = d => d.Death[0] + d.Death[1], Paint = delegate(Graphics g, HudData d, int w, int h) { Dead(g, d, w); } },
+            new HudItem { Id = "dest", Opt = "huddest", Name = "Co je v cíli skoku", W = 360, X = .015, Y = .3, H = (d, w) => Goal(null, d, w), Live = d => d.DLines.Count > 0, Key = d => d.DName + Join(d.DLines), Paint = delegate(Graphics g, HudData d, int w, int h) { Goal(g, d, w); } } };
     }
     class HudPos
     {
-        public double X, Y; public int Size = 100, Alpha, Snap = 7; // Alpha 0 = spolecne kryti; Snap: 1 obrazovka, 2 prvky, 4 mrizka, 8 vypnuto
+        public double X, Y; public int Size = 100, Wide = 100, Alpha, Snap = 7; // Alpha 0 = spolecne kryti; Snap: 1 obrazovka, 2 prvky, 4 mrizka, 8 vypnuto
+        public int Width(HudItem i) { return Math.Max(80, i.W * Wide / 100); }
         public double Cover(Settings c) { return (Alpha > 0 ? Alpha : c.HudAlpha) / 100.0; }
     }
 
@@ -263,22 +289,23 @@ namespace Mektos
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override CreateParams CreateParams { get { var c = base.CreateParams; c.ExStyle |= 0x8 | 0x80 | 0x08000000 | 0x80000 | (edit ? 0 : 0x20); return c; } }
         // poloha je podil volneho mista: 0 = levy (horni) okraj, 1 = pravy (dolni); sedi i po zmene rozliseni a velikosti
-        public static Rectangle Area(HudItem i, HudPos p, HudData d, Rectangle s) { int w = i.W * p.Size / 100, h = i.H(d) * p.Size / 100; return new Rectangle(s.X + (int)Math.Round((s.Width - w) * p.X), s.Y + (int)Math.Round((s.Height - h) * p.Y), w, h); }
+        public static Rectangle Area(HudItem i, HudPos p, HudData d, Rectangle s) { int n = p.Width(i), w = n * p.Size / 100, h = i.H(d, n) * p.Size / 100; return new Rectangle(s.X + (int)Math.Round((s.Width - w) * p.X), s.Y + (int)Math.Round((s.Height - h) * p.Y), w, h); }
         public void Put() { Bounds = Area(Item, Pos, d, Screen.PrimaryScreen.Bounds); }
         public void Set(HudData x) { d = x; string k = Item.Key(x); if (k == key) return; key = k; var r = Area(Item, Pos, x, Screen.PrimaryScreen.Bounds); if (r != Bounds) Bounds = r; Invalidate(); }
         public void Moved() { var s = Screen.PrimaryScreen.Bounds; Pos.X = s.Width == Width ? 0 : Math.Max(0, Math.Min(1, (Left - s.X) / (double)(s.Width - Width))); Pos.Y = s.Height == Height ? 0 : Math.Max(0, Math.Min(1, (Top - s.Y) / (double)(s.Height - Height))); }
         // okraj pod mysi: 1 vlevo, 2 vpravo, 4 nahore, 8 dole
         int Side(Point p) { return (p.X < 8 ? 1 : p.X >= Width - 8 ? 2 : 0) | (p.Y < 8 ? 4 : p.Y >= Height - 8 ? 8 : 0); }
-        // velikost po tazeni za okraj, pomer stran zustava a protejsi okraj stoji
+        // velikost po tazeni za okraj, roh, horni a dolni okraj meni meritko, bocni okraj sirku
         public static int Stretch(int size, Size was, int side, int dx, int dy) { double k = 0; if ((side & 3) != 0) k = (was.Width + ((side & 1) != 0 ? -dx : dx)) / (double)was.Width; if ((side & 12) != 0) k = Math.Max(k, (was.Height + ((side & 4) != 0 ? -dy : dy)) / (double)was.Height); return Math.Max(50, Math.Min(250, (int)Math.Round(size * k))); }
-        int sizeWas;
-        protected override void OnMouseDown(MouseEventArgs e) { if (!edit) return; grab = e.Location; side = Side(e.Location); from = Bounds; down = PointToScreen(e.Location); sizeWas = Pos.Size; var h = Picked; if (h != null) h(this); }
+        int sizeWas, wideWas;
+        protected override void OnMouseDown(MouseEventArgs e) { if (!edit) return; grab = e.Location; side = Side(e.Location); from = Bounds; down = PointToScreen(e.Location); sizeWas = Pos.Size; wideWas = Pos.Wide; var h = Picked; if (h != null) h(this); }
         protected override void OnMouseMove(MouseEventArgs e)
         {
             if (!edit) return; if (e.Button != MouseButtons.Left) { int q = Side(e.Location); Cursor = q == 0 ? Cursors.SizeAll : q == 5 || q == 10 ? Cursors.SizeNWSE : q == 6 || q == 9 ? Cursors.SizeNESW : q < 4 ? Cursors.SizeWE : Cursors.SizeNS; return; }
             if (side != 0)
             {
-                var m = PointToScreen(e.Location); int n = Stretch(sizeWas, from.Size, side, m.X - down.X, m.Y - down.Y); if (n == Pos.Size) return; Pos.Size = n; var a = Area(Item, Pos, d, Screen.PrimaryScreen.Bounds);
+                var m = PointToScreen(e.Location); if (side < 4) { int k = Math.Max(30, Math.Min(250, (int)Math.Round(wideWas * (from.Width + (side == 1 ? down.X - m.X : m.X - down.X)) / (double)from.Width))); if (k == Pos.Wide) return; Pos.Wide = k; }
+                else { int n = Stretch(sizeWas, from.Size, side, m.X - down.X, m.Y - down.Y); if (n == Pos.Size) return; Pos.Size = n; } var a = Area(Item, Pos, d, Screen.PrimaryScreen.Bounds);
                 Bounds = new Rectangle((side & 1) != 0 ? from.Right - a.Width : from.X, (side & 4) != 0 ? from.Bottom - a.Height : from.Y, a.Width, a.Height); Moved(); Invalidate(); var sh = Stretched; if (sh != null) sh(); return;
             } var p = new Point(Left + e.X - grab.X, Top + e.Y - grab.Y); if (Snap != null) p = Snap(this, p); if (p != Location) { Location = p; Moved(); }
         }
@@ -286,7 +313,7 @@ namespace Mektos
         protected override void OnMouseWheel(MouseEventArgs e) { var h = Resized; if (edit && h != null) h(this, e.Delta > 0 ? 5 : -5); }
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics; g.Clear(BackColor); if (d == null) return; float k = Pos.Size / 100f; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; var s = g.Save(); g.ScaleTransform(k, k); Item.Paint(g, d, Item.W, Item.H(d)); g.Restore(s); g.SmoothingMode = SmoothingMode.None;
+            var g = e.Graphics; g.Clear(BackColor); if (d == null) return; float k = Pos.Size / 100f; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; var s = g.Save(); g.ScaleTransform(k, k); int iw = Pos.Width(Item); Item.Paint(g, d, iw, Item.H(d, iw)); g.Restore(s); g.SmoothingMode = SmoothingMode.None;
             Theme.Corners(g, new Rectangle(0, 0, Width, Height)); if (edit) using (var p = new Pen(Selected ? Theme.Accent : Color.FromArgb(71, 85, 105), Selected ? 2 : 1)) g.DrawRectangle(p, Selected ? 1 : 0, Selected ? 1 : 0, Width - (Selected ? 2 : 1), Height - (Selected ? 2 : 1));
         }
     }
@@ -316,12 +343,12 @@ namespace Mektos
         public Func<Keys, bool> Key; public bool End; public Action Shut;
         public ToolBar1(string t) { FormBorderStyle = FormBorderStyle.FixedToolWindow; Text = t; TopMost = true; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; Font = new Font("Segoe UI", 9f); AutoScaleMode = AutoScaleMode.None; }
         protected override bool ProcessCmdKey(ref Message m, Keys k) { return Key != null && !(ActiveControl is TrackBar || ActiveControl is ComboBox) && Key(k) || k == Keys.Escape && Key != null && Key(k) || base.ProcessCmdKey(ref m, k); }
-        protected override void OnFormClosing(FormClosingEventArgs e) { if (!End) { e.Cancel = true; if (Shut != null) BeginInvoke(new MethodInvoker(Shut)); } base.OnFormClosing(e); }
+        protected override void OnFormClosing(FormClosingEventArgs e) { if (!End && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; if (Shut != null) BeginInvoke(new MethodInvoker(Shut)); } base.OnFormClosing(e); }
     }
     class OverlayEditor : Form
     {
         readonly Settings cfg; readonly Action save; readonly HudData sample = HudData.Sample(); readonly Dictionary<string, HudWindow> win = new Dictionary<string, HudWindow>(); readonly ToolBar1 bar = new ToolBar1("Upravit overlay"), one = new ToolBar1(""); HudWindow sel; int gx = -1, gy = -1; readonly Dictionary<string, CheckBox> boxes = new Dictionary<string, CheckBox>(); bool filling, closing;
-        readonly TrackBar tsize = new TrackBar { Minimum = 50, Maximum = 250 }, talpha = new TrackBar { Minimum = 30, Maximum = 100 }; readonly Label lsize = new Label(), lalpha = new Label(); readonly CheckBox snap = new CheckBox { Text = "Přichytávat tento prvek" }, sEdge = new CheckBox { Text = "k okrajům a středu obrazovky" }, sItem = new CheckBox { Text = "k ostatním prvkům" }, sGrid = new CheckBox { Text = "k mřížce" };
+        readonly TrackBar tsize = new TrackBar { Minimum = 50, Maximum = 250 }, talpha = new TrackBar { Minimum = 30, Maximum = 100 }, twide = new TrackBar { Minimum = 30, Maximum = 250 }; readonly Label lsize = new Label(), lwide = new Label(), lalpha = new Label(); readonly CheckBox snap = new CheckBox { Text = "Přichytávat tento prvek" }, sEdge = new CheckBox { Text = "k okrajům a středu obrazovky" }, sItem = new CheckBox { Text = "k ostatním prvkům" }, sGrid = new CheckBox { Text = "k mřížce" };
         static readonly int[] steps = { 5, 10, 20, 40, 80 };
         public OverlayEditor(Settings c, Action saved)
         {
@@ -334,24 +361,25 @@ namespace Mektos
             int y = 10; foreach (var it in HudItem.All) { var i = it; var cb = new CheckBox { Text = i.Name, Checked = cfg.On(i.Opt) }; cb.SetBounds(12, y, 250, 24); cb.CheckedChanged += delegate { if (filling) return; cfg.Opt[i.Opt] = cb.Checked; Toggle(i, cb.Checked); HudWindow w; if (win.TryGetValue(i.Id, out w)) Pick(w); }; boxes[i.Id] = cb; bar.Controls.Add(cb); y += 25; }
             y += 8; var gr = new CheckBox { Text = "Mřížka", Checked = cfg.Opt["hudgrid"] }; gr.SetBounds(12, y, 80, 24); var st = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; st.Items.AddRange(new object[] { "5 px", "10 px", "20 px", "40 px", "80 px" }); st.SelectedIndex = Math.Max(0, Array.IndexOf(steps, cfg.HudGrid)); st.SetBounds(186, y, 76, 24); y += 27;
             var sn = new CheckBox { Text = "Přichytávání (celkově)", Checked = cfg.Opt["hudsnap"] }; sn.SetBounds(12, y, 250, 24); y += 30; gr.CheckedChanged += delegate { cfg.Opt["hudgrid"] = gr.Checked; Invalidate(); }; sn.CheckedChanged += delegate { cfg.Opt["hudsnap"] = sn.Checked; }; st.SelectedIndexChanged += delegate { cfg.HudGrid = steps[st.SelectedIndex]; Invalidate(); };
-            var hint = new Label { Text = "Klikni na prvek a ukáže se jeho nastavení. Táhni ho myší, za okraje mu změníš velikost. Šipky posouvají o 1 px, se Shiftem o 10." }; hint.SetBounds(12, y, 252, 52); y += 58;
-            var df = new Button { Text = "Vše výchozí" }; df.SetBounds(12, y, 120, 30); df.Click += delegate { foreach (var i in HudItem.All) Default(i); Refill(); }; var ok = new Button { Text = "Hotovo" }; ok.SetBounds(142, y, 120, 30); ok.Click += delegate { Close(); };
-            bar.Controls.AddRange(new Control[] { gr, st, sn, hint, df, ok }); bar.ClientSize = new Size(274, y + 42); var s = Screen.PrimaryScreen.Bounds; bar.Location = new Point(s.X + (s.Width - bar.Width) / 2, s.Y + (s.Height - bar.Height) / 2 + 60); Theme.Apply(bar); Theme.Paint(ok, true, Theme.Accent); hint.ForeColor = Theme.Dim; bar.Key = Press; bar.Shut = Close;
+            var hint = new Label { Text = "Klikni na prvek, ukáže se jeho nastavení. Bok mění šířku, roh velikost. Šipky posouvají o 1 px, se Shiftem o 10." }; hint.SetBounds(12, y, 252, 52); y += 58;
+            var df = new Button { Text = "Vše výchozí" }; df.SetBounds(12, y, 120, 30); df.Click += delegate { foreach (var i in HudItem.All) Default(i); Refill(); }; var ok = new Button { Text = "Hotovo" }; ok.SetBounds(142, y, 120, 30); ok.Click += delegate { Done(); };
+            bar.Controls.AddRange(new Control[] { gr, st, sn, hint, df, ok }); bar.ClientSize = new Size(274, y + 42); var s = Screen.PrimaryScreen.Bounds; bar.Location = new Point(s.X + (s.Width - bar.Width) / 2, s.Y + (s.Height - bar.Height) / 2 + 60); Theme.Apply(bar); Theme.Paint(ok, true, Theme.Accent); hint.ForeColor = Theme.Dim; bar.Key = Press; bar.Shut = Done;
         }
         void BuildOne()
         {
             Action<string, TrackBar, Label, int> row = delegate(string t, TrackBar b, Label l, int y) { var n = new Label { Text = t }; n.SetBounds(12, y + 4, 56, 20); b.TickStyle = TickStyle.None; b.AutoSize = false; b.SmallChange = 5; b.LargeChange = 10; b.SetBounds(68, y, 146, 26); l.SetBounds(216, y + 4, 46, 20); one.Controls.AddRange(new Control[] { n, b, l }); };
-            row("Velikost", tsize, lsize, 10); row("Krytí", talpha, lalpha, 40); snap.SetBounds(12, 74, 250, 24); sEdge.SetBounds(30, 98, 230, 24); sItem.SetBounds(30, 122, 230, 24); sGrid.SetBounds(30, 146, 230, 24);
-            var cx = new Button { Text = "Na střed ↔" }; cx.SetBounds(12, 180, 122, 28); var cy = new Button { Text = "Na střed ↕" }; cy.SetBounds(140, 180, 122, 28); var df = new Button { Text = "Výchozí" }; df.SetBounds(12, 214, 122, 28); var hi = new Button { Text = "Skrýt prvek" }; hi.SetBounds(140, 214, 122, 28);
-            one.Controls.AddRange(new Control[] { snap, sEdge, sItem, sGrid, cx, cy, df, hi }); one.ClientSize = new Size(274, 254); Theme.Apply(one); one.Key = Press; one.Shut = delegate { Pick(null); };
+            row("Velikost", tsize, lsize, 10); row("Šířka", twide, lwide, 40); row("Krytí", talpha, lalpha, 70); snap.SetBounds(12, 104, 250, 24); sEdge.SetBounds(30, 128, 230, 24); sItem.SetBounds(30, 152, 230, 24); sGrid.SetBounds(30, 176, 230, 24);
+            var cx = new Button { Text = "Na střed ↔" }; cx.SetBounds(12, 210, 122, 28); var cy = new Button { Text = "Na střed ↕" }; cy.SetBounds(140, 210, 122, 28); var df = new Button { Text = "Výchozí" }; df.SetBounds(12, 244, 122, 28); var hi = new Button { Text = "Skrýt prvek" }; hi.SetBounds(140, 244, 122, 28);
+            one.Controls.AddRange(new Control[] { snap, sEdge, sItem, sGrid, cx, cy, df, hi }); one.ClientSize = new Size(274, 284); Theme.Apply(one); one.Key = Press; one.Shut = delegate { Pick(null); };
+            twide.ValueChanged += delegate { if (filling || sel == null) return; sel.Pos.Wide = twide.Value; sel.Put(); sel.Invalidate(); lwide.Text = twide.Value + " %"; };
             tsize.ValueChanged += delegate { if (!filling && sel != null) Size1(sel, tsize.Value); }; talpha.ValueChanged += delegate { if (filling || sel == null) return; sel.Pos.Alpha = talpha.Value; sel.Opacity = talpha.Value / 100.0; lalpha.Text = talpha.Value + " %"; };
             EventHandler sh = delegate { if (filling || sel == null) return; sel.Pos.Snap = (sEdge.Checked ? 1 : 0) | (sItem.Checked ? 2 : 0) | (sGrid.Checked ? 4 : 0) | (snap.Checked ? 0 : 8); sEdge.Enabled = sItem.Enabled = sGrid.Enabled = snap.Checked; }; foreach (var c in new[] { snap, sEdge, sItem, sGrid }) c.CheckedChanged += sh;
             cx.Click += delegate { if (sel != null) { sel.Pos.X = .5; sel.Put(); } }; cy.Click += delegate { if (sel != null) { sel.Pos.Y = .5; sel.Put(); } }; df.Click += delegate { if (sel != null) { Default(sel.Item); Refill(); } }; hi.Click += delegate { if (sel != null) boxes[sel.Item.Id].Checked = false; };
         }
-        void Default(HudItem i) { var p = cfg.Hud[i.Id]; p.X = i.X; p.Y = i.Y; p.Size = 100; p.Alpha = 0; p.Snap = 7; HudWindow w; if (win.TryGetValue(i.Id, out w)) { w.Put(); w.Opacity = p.Cover(cfg); w.Invalidate(); } }
+        void Default(HudItem i) { var p = cfg.Hud[i.Id]; p.X = i.X; p.Y = i.Y; p.Size = p.Wide = 100; p.Alpha = 0; p.Snap = 7; HudWindow w; if (win.TryGetValue(i.Id, out w)) { w.Put(); w.Opacity = p.Cover(cfg); w.Invalidate(); } }
         void Refill()
         {
-            if (sel == null) return; filling = true; var p = sel.Pos; one.Text = sel.Item.Name; tsize.Value = p.Size; lsize.Text = p.Size + " %"; talpha.Value = (int)Math.Round(p.Cover(cfg) * 100); lalpha.Text = talpha.Value + " %"; snap.Checked = (p.Snap & 8) == 0; sEdge.Checked = (p.Snap & 1) != 0; sItem.Checked = (p.Snap & 2) != 0; sGrid.Checked = (p.Snap & 4) != 0; sEdge.Enabled = sItem.Enabled = sGrid.Enabled = snap.Checked; filling = false;
+            if (sel == null) return; filling = true; var p = sel.Pos; one.Text = sel.Item.Name; tsize.Value = p.Size; lsize.Text = p.Size + " %"; twide.Value = p.Wide; lwide.Text = p.Wide + " %"; talpha.Value = (int)Math.Round(p.Cover(cfg) * 100); lalpha.Text = talpha.Value + " %"; snap.Checked = (p.Snap & 8) == 0; sEdge.Checked = (p.Snap & 1) != 0; sItem.Checked = (p.Snap & 2) != 0; sGrid.Checked = (p.Snap & 4) != 0; sEdge.Enabled = sItem.Enabled = sGrid.Enabled = snap.Checked; filling = false;
         }
         // nastaveni prvku stoji vedle nej, a kdyz to jde, tak mimo hlavni panel
         public static Point Beside(Rectangle w, Size s, Rectangle screen, Rectangle avoid)
@@ -366,11 +394,13 @@ namespace Mektos
             w.Selected = true; w.Invalidate(); Refill(); Near(); if (!one.Visible) one.Show(this); one.BringToFront();
         }
         void Size1(HudWindow w, int size) { w.Pos.Size = Math.Max(50, Math.Min(250, size)); w.Put(); w.Invalidate(); if (w == sel) Refill(); }
-        protected override void OnFormClosing(FormClosingEventArgs e) { closing = true; foreach (var w in win.Values) w.Dispose(); win.Clear(); bar.End = one.End = true; one.Dispose(); bar.Dispose(); base.OnFormClosing(e); }
+        protected override void OnFormClosing(FormClosingEventArgs e) { closing = true; foreach (var w in win.Values) w.Dispose(); win.Clear(); bar.End = one.End = true; one.Dispose(); bar.Dispose(); base.OnFormClosing(e); e.Cancel = false; }
+        // nejdriv povolit zavreni pomocnym oknum, jinak by .NET zavreni celeho editoru zrusil
+        void Done() { if (closing) return; bar.End = one.End = true; Close(); }
         protected override bool ProcessCmdKey(ref Message m, Keys k) { return Press(k) || base.ProcessCmdKey(ref m, k); }
         bool Press(Keys k)
         {
-            if (k == Keys.Escape) { if (!closing) BeginInvoke(new MethodInvoker(Close)); return true; } if (sel == null) return false; int n = (k & Keys.Shift) != 0 ? 10 : 1; var c = k & Keys.KeyCode; int dx = c == Keys.Left ? -n : c == Keys.Right ? n : 0, dy = c == Keys.Up ? -n : c == Keys.Down ? n : 0; if (dx == 0 && dy == 0) return false;
+            if (k == Keys.Escape) { if (!closing) BeginInvoke(new MethodInvoker(Done)); return true; } if (sel == null) return false; int n = (k & Keys.Shift) != 0 ? 10 : 1; var c = k & Keys.KeyCode; int dx = c == Keys.Left ? -n : c == Keys.Right ? n : 0, dy = c == Keys.Up ? -n : c == Keys.Down ? n : 0; if (dx == 0 && dy == 0) return false;
             sel.Location = Inside(sel, new Point(sel.Left + dx, sel.Top + dy)); sel.Moved(); return true;
         }
         void Toggle(HudItem i, bool on)

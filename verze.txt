@@ -1,3 +1,3 @@
-1.8
-b667be74478fa249283af93fe38071f0080f21fac031bf9f249a0e941ab2370a
-nastavení každého prvku overlaye, přijaté kontrakty, lov blueprintů, poslední smrt
+1.8.1
+8959bbe7a4a0bdb0705165855f2775094b51ed5c9f59424ff5a7edb49a8e011f
+oprava zavírání editoru overlaye, prvky jdou dát i na výšku
