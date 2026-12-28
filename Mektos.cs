@@ -17,7 +17,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("MEKTOS")]
 [assembly: System.Reflection.AssemblyProduct("MEKTOS")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.9.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.9.1.0")]
 [assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
 
 namespace Mektos
@@ -1767,7 +1767,7 @@ TAXI_OFF=v_salvage_focus_fracture
             FormClosing += delegate { glog.Save(DateTime.UtcNow); worlds.Save(); overlay.Close(); };
         }
         // jednou za vterinu: domovska obrazovka a okenko pres hru
-        void ShowBoard() { var now = DateTime.UtcNow; glog.See(av.Now, now); glog.Match(av.Now.Contract, av.Now.ContractId); deaths.See(av.Now, now); worlds.See(av.Now, now); if (cfg.On("huddest") && av.Now.InGame) places.Load(now); if (home.Visible) home.Invalidate(); }
+        void ShowBoard() { var now = DateTime.UtcNow; glog.See(av.Now, now); glog.Match(av.Now.Contract, av.Now.ContractId); deaths.See(av.Now, now); worlds.See(av.Now, now); if ((cfg.On("huddest") || av.Web.Listening > 0) && av.Now.InGame) places.Load(now); if (home.Visible) home.Invalidate(); }
         Overlay overlay; OverlayEditor editor; readonly Air air = new Air(); readonly Worlds worlds = new Worlds(Path.Combine(Program.DataDir, "svety.txt")); readonly Places places = new Places(); readonly Missions missions = new Missions(); double healthTop; readonly Ships ships = new Ships(); ShipPage shipPage; string sat = ""; DateTime satAt = DateTime.MinValue, offAt = DateTime.MinValue; int ledHud; double altWas = double.NaN, climb; DateTime altAt; string destWas = ""; List<string[]> destLines = new List<string[]>(); DateTime destAt;
         void EditOverlay()
         {
@@ -1778,7 +1778,7 @@ TAXI_OFF=v_salvage_focus_fracture
         void ShowOverlay()
         {
             var now = DateTime.UtcNow; var s = av.Now; jump.Tick(s, now); air.Tick(s, glog.HelmetOff && cfg.On("gamelog"), now); if (air.Alarm && cfg.On("suffocating") && cfg.Sound && !missile.Inbound) Sound.AirAlarm(now);
-            if (overlay == null || overlay.Editing) return; var d = new HudData { Leds = ledHud, Air = air.Alarm, Blink = now.Millisecond / 400 % 2 == 0 };
+            if (overlay == null) return; bool web = av.Web.Listening > 0; av.Choking = air.Alarm; var d = new HudData { Leds = ledHud, Air = air.Alarm, Blink = now.Millisecond / 400 % 2 == 0 };
             if (jump.Active) { d.Jump = true; d.JDest = jump.Dest; d.JTime = jump.Text(now); d.JDist = JumpTime.Far(jump.Dist); d.JSpeed = JumpTime.Fast(jump.Speed); d.JDone = jump.Done; }
             d.Timers = TimeBoard.Pick(av.Refinery, av.Hangar, cfg.On("boardex") && s.Place.StartsWith("Pyro"), now);
             // znamenko stoupani se bere z vysky, velikost z pristroje
@@ -1787,14 +1787,22 @@ TAXI_OFF=v_salvage_focus_fracture
             if (s.HealthMax > healthTop) healthTop = s.HealthMax; double cut = healthTop > 0 && s.HealthMax > 0 ? 1 - s.HealthMax / healthTop : 0;
             lock (glog) foreach (var x in glog.Hurt) d.Hurt.Add(new[] { x.Key, "T" + x.Value, Injury.Effect(x.Key, x.Value) + " · " + Injury.Bed(x.Value) });
             if (d.Hurt.Count > 0 && cut > 0.005) d.Hurt.Add(new[] { "Strop zdraví", "−" + (cut * 100).ToString("0") + " %", "nejvýš " + s.HealthMax.ToString("0") + " z " + healthTop.ToString("0") });
-            if (cfg.On("huddeals")) { var dl = new List<GameLog.Deal>(); lock (glog) foreach (var x in glog.Deals) if (x.State == "") dl.Add(x.Copy()); foreach (var x in dl) { var mi = missions.Get(x.Def, now); var hot = mi == null ? new List<string>() : hunt.Among(mi.Prints); d.Deals.Add(new[] { x.Title, x.Goal, hot.Count > 0 ? "★ " + string.Join(", ", hot.ToArray()) : mi == null ? "" : mi.Money + (mi.Money != "" && mi.Rep != "" ? ", " : "") + mi.Rep }); } }
-            if (cfg.On("hudhunt")) lock (hunt.All) foreach (var x in hunt.All) { var ml = new List<string>(); foreach (var m in x.Mats) if (!m.Got) ml.Add(m.Text); d.HuntL.Add(new[] { x.Name, ml.Count == 0 ? "materiál máš" : string.Join(", ", ml.ToArray()) }); }
+            if (cfg.On("huddeals") || web) { var dl = new List<GameLog.Deal>(); lock (glog) foreach (var x in glog.Deals) if (x.State == "") dl.Add(x.Copy()); foreach (var x in dl) { var mi = missions.Get(x.Def, now); var hot = mi == null ? new List<string>() : hunt.Among(mi.Prints); d.Deals.Add(new[] { x.Title, x.Goal, hot.Count > 0 ? "★ " + string.Join(", ", hot.ToArray()) : mi == null ? "" : mi.Money + (mi.Money != "" && mi.Rep != "" ? ", " : "") + mi.Rep }); } }
+            if (cfg.On("hudhunt") || web) lock (hunt.All) foreach (var x in hunt.All) { var ml = new List<string>(); foreach (var m in x.Mats) if (!m.Got) ml.Add(m.Text); d.HuntL.Add(new[] { x.Name, ml.Count == 0 ? "materiál máš" : string.Join(", ", ml.ToArray()) }); }
             if (s.Ship && s.Class != "") { if (s.Class != sat) { sat = s.Class; satAt = now; shipPage.Set(s.Class, s.Name); } } else { if (sat != "" && satAt != DateTime.MinValue && offAt < satAt) offAt = now; if (sat != "" && offAt > satAt && (now - offAt).TotalSeconds > 60) sat = ""; }
-            if (s.Ship && (now - satAt).TotalSeconds < 60 && cfg.On("hudship")) { var sh = ships.Get(s.Class, now); if (sh != null && sh.Known) { d.Ride = sh.Name; d.Style = sh.Style(); var tl = sh.Tips(); d.Tips = tl.GetRange(0, Math.Min(4, tl.Count)); } }
+            Ship sh = s.Ship && (web || cfg.On("hudship")) ? ships.Get(s.Class, now) : null; if (sh != null && !sh.Known) sh = null; var tl = sh == null ? new List<string>() : sh.Tips(); if (sh != null && (now - satAt).TotalSeconds < 60) { d.Ride = sh.Name; d.Style = sh.Style(); d.Tips = tl.GetRange(0, Math.Min(4, tl.Count)); }
             var ld = deaths.Last; if (ld != null && s.InGame && (now - ld.At).TotalMinutes < 20) { string pl = Loc.From(ld.Place); d.Death = new[] { pl == "" ? "místo neznámé" : pl, Deaths.Ago((now - ld.At).TotalSeconds) + ", " + ld.What }; }
-            if (s.Contract != "") { if (cfg.On("hudcon")) { var mi = missions.Get(s.ContractId, now); if (mi != null) { var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase); lock (glog) foreach (var x in glog.Prints) own.Add(x.Name); d.CLines = Missions.Lines(mi, own, hunt); } } d.Contract = s.Contract; d.Giver = s.Giver; d.Goal = s.Objective; d.Count = s.ObjTotal > 0 ? s.ObjDone + " / " + s.ObjTotal : ""; if (s.EndsAt > 0) { double left = s.EndsAt / 1000.0 - (now - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds; if (left > 0 && left < 864000) d.Ends = "zbývá " + JumpTime.Clock(left); } }
+            if (s.Contract != "") { if (cfg.On("hudcon") || web) { var mi = missions.Get(s.ContractId, now); if (mi != null) { var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase); lock (glog) foreach (var x in glog.Prints) own.Add(x.Name); d.CLines = Missions.Lines(mi, own, hunt); } } d.Contract = s.Contract; d.Giver = s.Giver; d.Goal = s.Objective; d.Count = s.ObjTotal > 0 ? s.ObjDone + " / " + s.ObjTotal : ""; if (s.EndsAt > 0) { double left = s.EndsAt / 1000.0 - (now - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds; if (left > 0 && left < 864000) d.Ends = "zbývá " + JumpTime.Clock(left); } }
             if (s.Ship && s.Dest != "" && (s.Q == 3 || s.Q == 4)) { d.DName = s.Dest; if (s.Dest != destWas || (now - destAt).TotalSeconds > 20) { destWas = s.Dest; destAt = now; destLines = About(s.Dest); } d.DLines = destLines; }
+            if (web) av.Extra = WebHud(d, sh, tl);
             bool win = Path.DirectorySeparatorChar == '\\', front = win && string.Equals(Native.ForegroundProcess(), cfg.Process, StringComparison.OrdinalIgnoreCase); overlay.Show(d, win && (front || glog.Running && HudWindow.OtherMonitor()));
+        }
+        // totez, co ma overlay, pro druhou obrazovku
+        public static string WebHud(HudData d, Ship sh, List<string> tips)
+        {
+            Func<string, string> t = WebScreen.J; Func<double, string> n = WebScreen.J; Func<IEnumerable<string>, string> row = delegate(IEnumerable<string> x) { var o = new List<string>(); foreach (var y in x) o.Add(t(y)); return "[" + string.Join(",", o.ToArray()) + "]"; }; Func<List<string[]>, string> tab = delegate(List<string[]> l) { var o = new List<string>(); foreach (var x in l) o.Add(row(x)); return "[" + string.Join(",", o.ToArray()) + "]"; };
+            return "{\"air\":" + (d.Air ? "true" : "false") + ",\"leds\":" + d.Leds + ",\"hurt\":" + tab(d.Hurt) + ",\"death\":" + (d.Death == null ? "[]" : row(d.Death)) + ",\"deals\":" + tab(d.Deals) + ",\"hunt\":" + tab(d.HuntL) + ",\"giver\":" + t(d.Giver) + ",\"ends\":" + t(d.Ends) + ",\"clines\":" + tab(d.CLines) + ",\"dname\":" + t(d.DName) + ",\"dlines\":" + tab(d.DLines)
+                + ",\"jspeed\":" + t(d.JSpeed) + ",\"climb\":" + (d.Alt ? n(d.Climb) : "null") + ",\"sea\":" + t(d.Sea) + ",\"danger\":" + (d.Danger ? "true" : "false") + ",\"ride\":" + t(sh == null ? "" : sh.Name) + ",\"style\":" + t(sh == null ? "" : sh.Style()) + ",\"tips\":" + row(tips) + ",\"hcap\":" + n(sh == null ? 0 : sh.Hydro) + ",\"qcap\":" + n(sh == null ? 0 : sh.Quant) + ",\"range\":" + n(sh == null ? 0 : sh.Range) + "}";
         }
         List<string[]> About(string dest)
         {
@@ -2377,6 +2385,7 @@ var mn = new ContextMenuStrip();
         }
         static void SelfShip()
         {
+            var wx = Json.Parse(MainForm.WebHud(HudData.Sample(), Ship.Others[0], new List<string> { "a \"b\"" })); Eq("druha obrazovka: data", "Pravá ruka|a \"b\"|2|Dogfight zblízka", ((List<object>)Json.List(wx, "hurt")[0])[0] + "|" + Json.List(wx, "tips")[0] + "|" + Json.List(wx, "deals").Count + "|" + Json.Str(wx, "style"));
             string js = "{\"data\":{\"class_name\":\"ORIG_m80\",\"game_name\":\"Origin M80\",\"role\":\"Heavy Fighter\",\"size_class\":2,\"shield_hp\":20000,\"health\":17000,\"speed\":{\"scm\":225,\"max\":1400,\"boost_forward\":560,\"zero_to_scm\":1.46,\"scm_to_zero\":5.91},\"agility\":{\"pitch\":38,\"yaw\":30,\"roll\":150},\"afterburner\":{\"pitch_boost_multiplier\":1.2,\"regen_time\":27.3},\"propulsion\":{\"thrusters\":[{\"type\":\"Main\",\"g\":15.76},{\"type\":\"Retro\",\"g\":3.88}]}}}";
             var s = Ship.Read(js); Eq("lod: m80", "Přepad a odlet (run and gun) 15.76 7", s.Style() + " " + s.Main.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + s.Tips().Count); string st = ""; foreach (var o in Ship.Others) st += o.Style() + "|"; Eq("lod: ostatni", "Dogfight zblízka|Dogfight i přepad|Univerzální bojovník|Nehoň se s menšími|", st); Eq("lod: jiny tvar dat", "15.8", Ship.Read(js.Replace("[{\"type\":\"Main\",\"g\":15.76},{\"type\":\"Retro\",\"g\":3.88}]", "{\"Main\":{\"g\":15.8}}")).Main.ToString(System.Globalization.CultureInfo.InvariantCulture));
             Eq("mista", "Checkmate > Pyro|Jackson's Swap > Bloom > Pyro|Security Post Kareah > Cellin > Stanton|Monox > Pyro|Pyro|Levski > Delamar > Nyx|HUR-L1 > Hurston > Stanton|X", Loc.From("Pyro System › Pyro › Checkmate") + "|" + Loc.From("Pyro System › Pyro › Bloom › Jackson's Swap") + "|" + Loc.From("Stanton › Crusader › Cellin › Security Post Kareah") + "|" + Loc.From("Pyro System › Pyro › Monox") + "|" + Loc.From("Pyro System › Pyro") + "|" + Loc.Full("Levski") + "|" + Loc.Full("HUR-L1").Replace("L1 > ", "L1 > Hurston > ") + "|" + Loc.Full("X"));

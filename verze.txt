@@ -1,3 +1,3 @@
-1.9
-267fc5f9dfa01916ce7ba5fab524d99305e42474d75ad85b7c4dca10b7588c00
-karty podle výběru, tipy k lodi, u míst planeta a systém
+1.9.1
+35e16fe590de25760b44b5c0ca004f5cf08c0ef2fabc541f88445b6ee4dac817
+druhá obrazovka ukazuje totéž co overlay, palivo má budíky

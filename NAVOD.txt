@@ -184,6 +184,9 @@ Zpátky tě vrátí profil MEKTOS_zaloha (stav před posledním uložením).
 Do běžícího nastavení hry program nezapisuje, hra by to stejně přepsala.
 
 DRUHÁ OBRAZOVKA
+Ukazuje i to, co je v overlayi: cíl skoku, tipy k lodi, přijaté kontrakty, lov blueprintů,
+zranění, poslední smrt a kontrolky. Co dáš na kartu jako samostatný prvek (třeba Palivo),
+to se v prvku Loď přestane opakovat. Palivo má budíky, zásobu z celkové kapacity a dolet.
 Obrazovka se přizpůsobí displeji, nic se neposouvá dolů. Mezi kartami přejíždíš
 prstem do stran nebo tečkami dole.
 Upravit UI: nahoře vyber rozvržení karty (čtverce a obdélníky) a dlaždice přetáhni
