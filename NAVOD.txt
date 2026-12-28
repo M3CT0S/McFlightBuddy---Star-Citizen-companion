@@ -102,7 +102,7 @@ Po úvodní animaci (vypneš ji ve Vybrat hlášení, část Program) se ukáže
                      druhé obrazovce nebo hlasem (povel Tisk karty se musí naučit).
                      Hra tisk nikam nehlásí, sám se proto spustit neumí.
   Zatímco jsi tu nebyl   co doběhlo, když byl program vypnutý.
-Časovače se ukazují i přes hru (v okně bez okrajů). Místo změníš v Umístit přes hru.
+Časovače se ukazují i přes hru (v okně bez okrajů). Místo změníš v Upravit overlay.
 Hangár se v okénku ukáže jen v Pyru.
 Odhlášení, blueprinty a hotovou rafinerii program čte ze souboru Game.log. Jen čte, nic
 nemění a nikam neposílá. Vypneš to ve Vybrat hlášení: Číst log hry.
@@ -127,12 +127,26 @@ Ukazuje živě polohu každého prvku a jeho funkci. Modře svítí poloha, kter
 Po otočení knoflíku se popisky změní podle jeho polohy. Po kliknutí na prvek se
 otevře tabulka na správném řádku a tam funkci změníš.
 
-ČAS DO CÍLE
-Při kvantovém skoku se přes hru ukáže okénko s časem, cílem a vzdáleností.
-Po příletu zmizí a klikání mu nevadí, projde do hry. Posuneš ho ve Vybrat hlášení
-tlačítkem Umístit čas do cíle, tam ho i vypneš. Hra musí běžet v okně bez okrajů
-(Borderless). "asi" = hra čas neposlala, program ho počítá ze vzdálenosti.
-Když nepošle ani tu, ukáže se, jak dlouho už letíš.
+OVERLAY (prvky přes hru)
+Hra musí běžet v okně bez okrajů (Borderless). Klikání okénkům nevadí, projde do hry.
+Nastavení a panel, Nástroje, Upravit overlay: prvky přetáhneš myší kamkoli na hlavním
+monitoru, kolečkem nebo + a - změníš velikost, zaškrtnutím je zapneš a vypneš. Mřížku
+i přichytávání jde zapnout a vypnout zvlášť. Přichytává se i k okrajům, středu obrazovky
+a ostatním prvkům. Šipky posouvají o 1 px, se Shiftem o 10. Esc nebo Hotovo uloží.
+  Kvantový skok      čas do cíle, vzdálenost a skutečná rychlost skoku. "asi" = hra čas
+                     neposlala, počítá se ze vzdálenosti.
+  Časovače           rafinerie, tisk karty, v Pyru i hangár
+  Výška a klesání    výška nad terénem a rychlost stoupání nebo klesání. Zčervená, když
+                     jsi do 6 s na zemi; ozve se i Sink rate.
+  Dusíš se           červená helma, pípání a hlas každé 2 s, když nemáš helmu a nedá se
+                     dýchat, nebo když ti tam ubývá kyslík.
+  Zranění            kde, jak vážné, co to dělá a jaké lůžko to vyléčí. Čte se z logu hry.
+                     Zmizí po použití lůžka nebo po smrti.
+  Co je v cíli skoku služby, součástky a komodity podle UEX. U planet a měsíců prostředí;
+                     čísla si program naměří sám, až tam vystoupíš.
+  Sledovaný kontrakt název, úkol, postup a zbývající čas. Odměnu a vzdálenost hra neposílá.
+  Kontrolky          stejné barvy a blikání jako na Switch Panelu, pro ty, co ho nemají
+Kontrakt a kontrolky jsou na začátku vypnuté.
 
 KLÁVESY VE HŘE
 Ukáže, co máš ve hře na klávesách a joysticku, a umí to změnit. Osy ne.

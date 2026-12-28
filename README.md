@@ -12,7 +12,7 @@ Bezplatný pomocník do **Star Citizenu** pro Windows. Vytvořil **M3CT0S**. Dř
 - **Živý obrázek panelu:** poloha každého prvku a co právě dělá
 - **Hlasová varování:** raketa, zaměření, štíty, trup, „Too low, terrain“, „Pull up“, palivo, kyslík a další
 - **Druhá obrazovka** v prohlížeči tabletu nebo telefonu: stav lodi, energie, MFD, vlastní rozložení
-- **Čas do cíle** při kvantovém skoku v okénku přes hru
+- **Overlay přes hru:** kvantový skok, časovače, výška a klesání, zranění, alarm bez helmy, co je v cíli skoku, kontrolky. Rozvržení si naskládáš myší.
 - **Klávesy ve hře:** přehled a úpravy ovládání, uložené jako profil pro hru
 - **Domovská obrazovka:** jak a kde jsi naposledy skončil, kde se nejspíš objevíš a co mezitím doběhlo
 - **Časovače přes hru:** rafinerie, tisk karet a cyklus Executive Hangaru, přežijí i vypnutí programu
@@ -40,7 +40,7 @@ Soubor `McFlightBuddy.exe` je tu jen pro aktualizaci starších verzí. Je stejn
 
 ## Soukromí
 
-Používá oficiální telemetrii hry, nečte její paměť. Data ze hry ani zvuk z mikrofonu nikam neposílá. Pro domovskou obrazovku a blueprinty čte soubor `Game.log`, jen na tvém PC a jde to vypnout. Na internet se připojuje kvůli nové verzi a času hangáru (GitHub) a po otevření příslušné záložky stáhne ceny z UEX nebo seznam blueprintů ze Star Citizen Wiki.
+Používá oficiální telemetrii hry, nečte její paměť. Data ze hry ani zvuk z mikrofonu nikam neposílá. Pro domovskou obrazovku a blueprinty čte soubor `Game.log`, jen na tvém PC a jde to vypnout. Na internet se připojuje kvůli nové verzi a času hangáru (GitHub) a stahuje veřejná data: z UEX ceny, stanice a zboží (pro záložku Komodity a prvek overlaye Co je v cíli skoku), ze Star Citizen Wiki seznam blueprintů po otevření záložky.
 
 ## Kontakt
 

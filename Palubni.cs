@@ -19,10 +19,10 @@ namespace Mektos
     // Jeden okamzik hry. NaN = hra udaj neposlala.
     class Snap
     {
-        public bool Actor, Ship, Seated, Landed, Armistice, ShieldGen, InGame; public string Class = "", Name = "", Place = "", Dest = "", Contract = "", Objective = "";
+        public bool Actor, Ship, Seated, OnFoot, Landed, Armistice, ShieldGen, InGame; public string Class = "", Name = "", Place = "", Dest = "", Contract = "", Objective = "";
         public GearState Gear; public int Nav, Q, OpMode, Crime, ObjDone, ObjTotal, Decoy, Noise; public long Uec;
         public double Speed, H2 = double.NaN, QFuel = double.NaN, Alt = double.NaN, Radar = double.NaN, Shield = double.NaN, Hull = double.NaN, Spool, Calib, Eta = double.NaN, Dist = double.NaN;
-        public double Health = double.NaN, Oxygen = double.NaN, Hunger = double.NaN, Thirst = double.NaN, Temp = double.NaN, Outside = double.NaN;
+        public double Health = double.NaN, Oxygen = double.NaN, Hunger = double.NaN, Thirst = double.NaN, Temp = double.NaN, Outside = double.NaN, Gravity = double.NaN, Pressure = double.NaN, Vsi = double.NaN; public bool? Breath; public string Giver = ""; public long EndsAt;
 
         static double Ratio(Pb p, int field)
         {
@@ -31,7 +31,7 @@ namespace Mektos
         }
         static double Real(double v) { return double.IsNaN(v) || double.IsInfinity(v) || Math.Abs(v) > 1e30 ? double.NaN : v; }
 
-        public static Snap Read(Pb ship, Pb actor, Pb weapons, Pb game)
+        public static Snap Read(Pb ship, Pb actor, Pb weapons, Pb game, Pb contract = null)
         {
             var s = new Snap(); const double N = double.NaN;
             if (game != null) s.InGame = game.Int(1) == 3;
@@ -40,7 +40,7 @@ namespace Mektos
                 s.Ship = true; s.Class = ship.Str(2); s.Name = s.Class.Replace('_', ' ');
                 Pb fl = ship.Sub(8), st = fl == null ? null : fl.Sub(1), ins = fl == null ? null : fl.Sub(3);
                 if (st != null) { s.Landed = st.Int(1) != 0; s.Gear = (GearState)st.Int(2); }
-                if (ins != null) { s.Speed = ins.Num(1, 0); s.H2 = Real(ins.Num(2, 0)); s.QFuel = Real(ins.Num(3, N)); if (s.H2 == 0) s.H2 = N; if (s.QFuel == 0) s.QFuel = N; /* pri vypnutych motorech hra posila nulu */ s.Alt = Real(ins.Num(6, N)); s.Radar = Real(ins.Num(7, N)); }
+                if (ins != null) { s.Speed = ins.Num(1, 0); s.H2 = Real(ins.Num(2, 0)); s.QFuel = Real(ins.Num(3, N)); if (s.H2 == 0) s.H2 = N; if (s.QFuel == 0) s.QFuel = N; /* pri vypnutych motorech hra posila nulu */ s.Alt = Real(ins.Num(6, N)); s.Radar = Real(ins.Num(7, N)); s.Vsi = Real(ins.Num(8, 0)); }
                 Pb pw = ship.Sub(9); if (pw != null) s.ShieldGen = pw.Int(8) != 0;
                 Pb sh = ship.Sub(10); if (sh != null) s.Shield = Real(sh.Num(1, 0));
                 s.Hull = Real(ship.Num(11, N));
@@ -58,12 +58,12 @@ namespace Mektos
                 if (v != null)
                 {
                     s.Health = Ratio(v, 1); s.Oxygen = Ratio(v, 2); s.Hunger = Ratio(v, 3); s.Thirst = Ratio(v, 4);
-                    Pb t = v.Sub(5); if (t != null) s.Temp = Real(t.Num(1, N));
+                    Pb t = v.Sub(5); if (t != null) s.Temp = Real(t.Num(1, N)); s.Gravity = Real(v.Num(8, 0)); s.Pressure = Real(v.Num(9, 0));
                 }
-                if (env != null) s.Outside = Real(env.Num(1, N));
+                if (env != null) { s.Outside = Real(env.Num(1, N)); s.Breath = env.Int(3) != 0; }
                 if (a != null)
                 {
-                    s.Actor = true; s.Seated = a.Int(1) == 3; s.Uec = a.Int(4); s.OpMode = (int)a.Int(5); s.Crime = (int)a.Int(8);
+                    s.Actor = true; s.Seated = a.Int(1) == 3; s.OnFoot = a.Int(1) == 1; s.Uec = a.Int(4); s.OpMode = (int)a.Int(5); s.Crime = (int)a.Int(8);
                     Pb loc = a.Sub(6);
                     if (loc != null)
                     {
@@ -71,10 +71,10 @@ namespace Mektos
                         foreach (var h in loc.All(1)) { string n = h.Str(2); if (n != "" && !names.Contains(n)) names.Add(n); }
                         s.Place = string.Join(" › ", names.ToArray());
                     }
-                    Pb c = a.Sub(7), de = c == null ? null : c.Sub(2);
+                    Pb c = a.Sub(7), de = c == null ? null : c.Sub(2) ?? contract; // podrobnosti hra posle jen jednou, dal plati ty posledni
                     if (de != null)
                     {
-                        s.Contract = de.Str(2); s.ObjDone = (int)de.Int(5); s.ObjTotal = (int)de.Int(6);
+                        s.Contract = de.Str(2); s.Giver = de.Str(3); s.EndsAt = de.Int(7); s.ObjDone = (int)de.Int(5); s.ObjTotal = (int)de.Int(6);
                         Pb o = de.Sub(4); if (o != null) s.Objective = o.Str(1);
                     }
                 }
@@ -94,13 +94,13 @@ namespace Mektos
         public static readonly string[] Phrases = {
             "touchdown", "Touchdown", "liftoff", "Lift off", "qfuel", "Quantum fuel low", "h2", "Hydrogen fuel low", "shields", "Shields down",
             "hull50", "Hull damage", "hull25", "Hull critical", "armin", "Entering armistice zone", "armout", "Leaving armistice zone",
-            "qready", "Quantum drive ready", "arrive", "Arriving in ten seconds", "qdone", "Quantum travel complete", "toolow", "Too low. Terrain", "pullup", "Pull up. Pull up", "gearup", "Landing gear not down",
+            "qready", "Quantum drive ready", "arrive", "Arriving in ten seconds", "qdone", "Quantum travel complete", "toolow", "Too low. Terrain", "pullup", "Pull up. Pull up", "sinkrate", "Sink rate", "suffocating", "Suffocating. Put helmet on", "gearup", "Landing gear not down",
             "crime", "Crime stat increased", "objective", "Objective complete", "food", "Food level low", "water", "Hydration low", "oxygen", "Oxygen low", "hot", "Body temperature high", "cold", "Body temperature low",
             "refinery", "Refinery order complete", "ck.power", "Power", "ck.engines", "Engines", "ck.shields", "Shields", "ck.lights", "Lights", "ck.gear", "Landing gear down", "ck.radar", "Radar", "ck.fuel", "Fuel",
             "ck.ok", "Check", "ck.begin", "Before takeoff checklist", "ck.end", "Checklist complete. Ready for departure" };
 
         // jen varovani, ne bezna hlaseni (vzlet, skok, ukol...); k nim oranzove problikne kontrolka N
-        static readonly HashSet<string> warnings = new HashSet<string> { "qfuel", "h2", "shields", "hull50", "hull25", "toolow", "pullup", "gearup", "crime", "food", "water", "oxygen", "hot", "cold" };
+        static readonly HashSet<string> warnings = new HashSet<string> { "qfuel", "h2", "shields", "hull50", "hull25", "toolow", "pullup", "sinkrate", "suffocating", "gearup", "crime", "food", "water", "oxygen", "hot", "cold" };
         public static bool IsWarning(string id) { return warnings.Contains(id); }
         // trikrat probliknout; null = konec
         public static bool? WarnLight(double ms) { return ms < 0 || ms >= 1200 ? (bool?)null : (int)(ms / 200) % 2 == 0; }
@@ -115,7 +115,7 @@ namespace Mektos
         void HullSay() { if (HullLevel == 2) Do("hull25", "Trup v kritickém stavu"); else Do("hull50", "Poškozený trup"); }
 
         Snap p; DateTime modeAt = DateTime.MinValue, landAt = DateTime.MinValue, zeroShield = DateTime.MinValue, lowAt = DateTime.MinValue, pAt;
-        readonly HashSet<string> told = new HashSet<string>(); double qMax, hMax, oMax, sMax, sink; public const double LowAlt = 100, PullAlt = 40, GearAlt = 20; public Func<string, bool> On = delegate { return true; }; DateTime pullAt = DateTime.MinValue, tooAt = DateTime.MinValue, nearAt = DateTime.MinValue; readonly Dictionary<string, double> floor = new Dictionary<string, double>(); bool gearArmed = true, terrainArmed = true, landed, wasQ;
+        readonly HashSet<string> told = new HashSet<string>(); double qMax, hMax, oMax, sMax, sink, drop; public const double LowAlt = 100, PullAlt = 40, GearAlt = 20; public Func<string, bool> On = delegate { return true; }; DateTime fallAt = DateTime.MinValue, sinkAt = DateTime.MinValue; public bool Falling { get; private set; } DateTime pullAt = DateTime.MinValue, tooAt = DateTime.MinValue, nearAt = DateTime.MinValue; readonly Dictionary<string, double> floor = new Dictionary<string, double>(); bool gearArmed = true, terrainArmed = true, landed, wasQ;
 
         void Do(string id, string text) { var h = Say; if (h != null && On(id)) h(id, text); }
         // jednou pod hranici, znovu az po navratu nad druhou hranici
@@ -182,6 +182,8 @@ namespace Mektos
             if (dt > 0.01 && dt < 1 && !double.IsNaN(s.Radar) && !double.IsNaN(o.Radar) && s.Q != 4)
             {
                 sink = sink * 0.6 + (o.Radar - s.Radar) / dt * 0.4;
+                // skok vysky nad hranou utesu neni klesani: rychleji nez leti, lod klesat nemuze
+                drop = drop * 0.6 + Math.Min((o.Radar - s.Radar) / dt, s.Speed * 1.1 + 3) * 0.4;
                 // hra meri od stredu lodi: vyska po pristani je nula pro danou lod
                 if (s.Landed && s.Radar < 60) floor[s.Class] = s.Radar;
                 double zero, h = s.Radar - (floor.TryGetValue(s.Class, out zero) ? zero : 0);
@@ -192,12 +194,16 @@ namespace Mektos
                 if (near && On("pullup") && h <= PullAlt && sink > 6 && (now - pullAt).TotalSeconds >= 4) { pullAt = tooAt = now; Do("pullup", "PULL UP – klesáš, " + Math.Max(0, (int)h) + " m nad zemí"); }
                 else if (near && s.Speed > 15 && sink > -1) { if (nearAt == DateTime.MinValue) nearAt = now; if ((now - nearAt).TotalSeconds >= 0.4 && (now - tooAt).TotalSeconds >= 30) { tooAt = now; Do("toolow", "NÍZKO – " + Math.Max(0, (int)h) + " m nad zemí"); } }
                 else nearAt = DateTime.MinValue;
+                // slabsi varovani: takhle rychle dolu jsi do 6 s na zemi
+                bool fall = terrainArmed && !s.Landed && h > PullAlt && h < 2000 && drop > 25 && h / drop < 6 && !(Math.Abs(s.Vsi) < 15 && s.Vsi != 0) && s.Gear == GearState.Retracted;
+                if (!fall) fallAt = DateTime.MinValue; else if (fallAt == DateTime.MinValue) fallAt = now;
+                Falling = fall && (now - fallAt).TotalSeconds >= 0.6; if (Falling && (now - sinkAt).TotalSeconds >= 6 && (now - pullAt).TotalSeconds >= 4) { sinkAt = now; Do("sinkrate", "Klesáš moc rychle: " + (int)drop + " m/s, " + (int)h + " m nad zemí"); }
                 if (s.Radar > 200) gearArmed = true;
                 bool low = gearArmed && !s.Landed && s.Radar > 0 && h < GearAlt && s.Speed <= 15 && sink > 0.5 && s.Gear == GearState.Retracted && s.OpMode != 6 && s.OpMode != 7 && s.OpMode != 11;
                 if (!low) lowAt = DateTime.MinValue; else if (lowAt == DateTime.MinValue) lowAt = now;
                 else if ((now - lowAt).TotalSeconds >= 2) { gearArmed = false; Do("gearup", "Podvozek není venku"); }
             }
-            else sink = 0;
+            else { sink = drop = 0; Falling = false; }
         }
     }
 
@@ -772,7 +778,7 @@ tick();setInterval(tick,500);</script></body></html>";
         // funkce, ktere jde prepnout ze stranky Let na druhe obrazovce
         public static readonly string[] Switches = { "decoupled", "gsafe", "limiter", "gravity", "vtol", "lights", "night" };
         void Item(string id, string text, Func<bool?> done) { Check.Items.Add(new Checklist.Item { Id = id, Text = text, Done = done }); }
-        public event Action Caution;
+        public event Action Caution, Died;
         void Speak(string id) { if (cfg.Sound) Sound.Later(id); }
         public void Note(string t) { note(t); recent.Insert(0, DateTime.Now.ToString("HH:mm") + "  " + t); if (recent.Count > 8) recent.RemoveAt(8); }
 
@@ -783,7 +789,7 @@ tick();setInterval(tick,500);</script></body></html>";
             if (s.Class != shipWas && s.Ship) { shipWas = s.Class; qMax = hMax = 0; Program.Trace("lod " + s.Class + ": " + Summary(s)); }
             Voice.Tick(s, now);
             Log.On = cfg.Opt["diary"]; Log.Tick(s, now);
-            int ev; while (tele.Events.TryDequeue(out ev)) if (ev == 2) Log.Death(now, s);
+            int ev; while (tele.Events.TryDequeue(out ev)) if (ev == 2) { Log.Death(now, s); var dd = Died; if (dd != null) dd(); }
             var fl = cfg.Mode == OutMode.Game ? tele.FlightFlags() : null;
             if (fl != null && flags != null) { string df = Diff(flags, fl); if (df != "") Program.Trace("let: " + df); }
             else if (fl != null) Program.Trace("let na zacatku: " + Diff(new Dictionary<string, long>(), fl));
@@ -836,14 +842,15 @@ tick();setInterval(tick,500);</script></body></html>";
     {
         public static readonly string[] List = {
             "#", "Boj", "lock", "Zaměření raketou (Enemy lock)", "missile", "Letící raketa (Missile)", "shields", "Štíty dole", "hull", "Poškozený trup",
-            "#", "Let a přistání", "toolow", "Nízko nad zemí, pod 100 m (Too low, terrain)", "pullup", "Rychlé klesání, pod 40 m (Pull up)", "gearup", "Zapomenutý podvozek při přistání", "gear", "Podvozek nesouhlasí s pákou (Check gear)", "landing", "Vzlet a dosednutí",
-            "#", "Kvantový skok", "qready", "Pohon nabitý", "arrive", "Přílet za 10 sekund", "qdone", "Skok dokončen", "qled", "Kontrolky ukazují průběh skoku", "qtime", "Čas do cíle v okénku přes hru",
+            "#", "Let a přistání", "toolow", "Nízko nad zemí, pod 100 m (Too low, terrain)", "pullup", "Rychlé klesání, pod 40 m (Pull up)", "sinkrate", "Klesáš moc rychle, do 6 s jsi na zemi (Sink rate)", "gearup", "Zapomenutý podvozek při přistání", "gear", "Podvozek nesouhlasí s pákou (Check gear)", "landing", "Vzlet a dosednutí",
+            "#", "Kvantový skok", "qready", "Pohon nabitý", "arrive", "Přílet za 10 sekund", "qdone", "Skok dokončen", "qled", "Kontrolky ukazují průběh skoku",
             "#", "Loď a palivo", "radar", "Radar bez proudu (Radar offline)", "h2", "Dochází vodík", "qfuel", "Dochází kvantové palivo",
-            "#", "Postava", "food", "Jídlo", "water", "Pití", "oxygen", "Kyslík", "temp", "Tělesná teplota",
+            "#", "Postava", "suffocating", "Dusíš se bez helmy (Suffocating)", "food", "Jídlo", "water", "Pití", "oxygen", "Kyslík", "temp", "Tělesná teplota",
             "#", "Okolí a úkoly", "armin", "Zóna příměří", "crime", "CrimeStat", "objective", "Splněný úkol", "refinery", "Hotová rafinerie a další časovače",
             "#", "Kontrolky a zvuky", "shieldled", "Štíty dole: blikají všechny kontrolky", "hullled", "Poškozený trup: bliká kontrolka L", "warnled", "N problikne oranžově při varování", "lockled", "N bliká červeně při zaměření", "cockpit", "Zvuky kokpitu při cvaknutí páčkou", "diary", "Lodní deník do souboru denik.csv",
             "#", "Druhá obrazovka", "webpips", "Ovládání energie (pipy) z tabletu",
-            "#", "Program", "board", "Časovače v okénku přes hru", "boardex", "V Pyru i odpočet hangáru", "gamelog", "Číst log hry (odhlášení, blueprinty)", "splash", "Úvodní animace" };
+            "#", "Overlay přes hru", "qtime", "Kvantový skok", "board", "Časovače", "boardex", "V Pyru i odpočet hangáru", "hudalt", "Výška a klesání", "hudair", "Dusíš se bez helmy", "hudinj", "Zranění a postihy", "huddest", "Co je v cíli skoku", "hudcon", "Sledovaný kontrakt", "hudled", "Kontrolky jako na panelu",
+            "#", "Program", "gamelog", "Číst log hry (odhlášení, blueprinty)", "splash", "Úvodní animace" };
         // tykaji se jen Switch Panelu
         public static readonly string[] PanelOnly = { "gear", "qled", "shieldled", "hullled", "warnled", "lockled", "cockpit" };
         // vsechny vety pro nabidku Prehrat: skupina, popis, id hlaseni
@@ -871,12 +878,14 @@ tick();setInterval(tick,500);</script></body></html>";
     class JumpTime
     {
         public bool Active, Guess; public double Left = double.NaN, Done, Total, Dist = double.NaN; public string Dest = ""; public DateTime Since;
-        DateTime end, at0; double d0, speed;
+        DateTime end, at0, at1; double d0, d1, speed; public double Speed = double.NaN;
         public void Tick(Snap s, DateTime now)
         {
             if (!s.Ship || s.Q != 4) { Active = false; return; }
-            if (!Active) { Active = true; Guess = false; Since = now; Left = double.NaN; Total = Done = speed = 0; at0 = DateTime.MinValue; end = DateTime.MinValue; Dest = ""; }
+            if (!Active) { Active = true; Guess = false; Since = now; Left = Speed = double.NaN; at1 = DateTime.MinValue; Total = Done = speed = 0; at0 = DateTime.MinValue; end = DateTime.MinValue; Dest = ""; }
             if (s.Dest != "") Dest = s.Dest; Dist = s.Dist;
+            // skutecna rychlost skoku = jak rychle ubyva vzdalenost
+            if (!double.IsNaN(s.Dist)) { if (at1 == DateTime.MinValue) { at1 = now; d1 = s.Dist; } else if ((now - at1).TotalSeconds >= 0.5) { double v1 = (d1 - s.Dist) / (now - at1).TotalSeconds; at1 = now; d1 = s.Dist; if (v1 >= 0) Speed = double.IsNaN(Speed) ? v1 : Speed * 0.4 + v1 * 0.6; } } else if (s.Speed > 10000) Speed = s.Speed;
             if (!double.IsNaN(s.Eta) && s.Eta > 0) { end = now.AddSeconds(Math.Min(s.Eta, 86400)); Guess = false; }
             else if (!double.IsNaN(s.Dist) && s.Dist > 0)
             {
@@ -892,46 +901,13 @@ tick();setInterval(tick,500);</script></body></html>";
         }
         public string Text(DateTime now) { return double.IsNaN(Left) ? "ve skoku " + Clock((now - Since).TotalSeconds) : (Guess ? "asi " : "") + Clock(Left); }
         public static string Clock(double s) { int t = (int)Math.Round(Math.Max(0, s)); return (t >= 3600 ? t / 3600 + ":" + (t / 60 % 60).ToString("00") : (t / 60).ToString()) + ":" + (t % 60).ToString("00"); }
+        public static string Fast(double v) { return double.IsNaN(v) || v < 1 ? "" : v >= 1e6 ? (v / 1e6).ToString(v >= 1e7 ? "0" : "0.0") + " Mm/s" : v >= 1000 ? (v / 1000).ToString("0") + " km/s" : v.ToString("0") + " m/s"; }
         public static string Far(double m) { return double.IsNaN(m) || m <= 0 ? "" : m >= 1e9 ? (m / 1e9).ToString("0.0") + " Gm" : m >= 1e6 ? (m / 1e6).ToString("0.0") + " Mm" : (m / 1000).ToString("0") + " km"; }
-    }
-
-    // Obycejne okno navrchu. Do hry nijak nesaha, nebere ji fokus a kliknuti jim projde.
-    class JumpWindow : Form
-    {
-        readonly bool move; string dest = "", time = "", far = ""; double done; Point grab;
-        readonly Font big = new Font("Segoe UI", 22f, FontStyle.Bold), mid = new Font("Segoe UI", 16f, FontStyle.Bold), small = new Font("Segoe UI", 9.5f);
-        public JumpWindow(bool movable)
-        {
-            move = movable; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None; Size = new Size(300, 82); BackColor = Color.FromArgb(11, 11, 16); Opacity = 0.86; Text = "Čas do cíle";
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); if (move) Cursor = Cursors.SizeAll;
-        }
-        protected override bool ShowWithoutActivation { get { return true; } }
-        // navrchu, mimo panel uloh, bez fokusu; pri behu navic pruhledne pro mys
-        protected override CreateParams CreateParams { get { var c = base.CreateParams; c.ExStyle |= 0x8 | 0x80 | 0x08000000 | 0x80000 | (move ? 0 : 0x20); return c; } }
-        // ulozene misto plati, jen kdyz je porad na nejakem monitoru; jinak nahore uprostred
-        public void Put(Point p)
-        {
-            var r = new Rectangle(p, Size); foreach (var sc in Screen.AllScreens) if (p != Point.Empty && sc.Bounds.Contains(new Point(r.X + r.Width / 2, r.Y + r.Height / 2))) { Location = p; return; }
-            var b = Screen.PrimaryScreen.Bounds; Location = new Point(b.X + (b.Width - Width) / 2, b.Y + b.Height / 12);
-        }
-        public void Set(string d, string t, string f, double part) { if (d == dest && t == time && f == far && Math.Abs(part - done) < 0.002) return; dest = d; time = t; far = f; done = part; Invalidate(); }
-        protected override void OnMouseDown(MouseEventArgs e) { grab = e.Location; }
-        protected override void OnMouseMove(MouseEventArgs e) { if (move && e.Button == MouseButtons.Left) Location = new Point(Left + e.X - grab.X, Top + e.Y - grab.Y); }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics; g.Clear(BackColor); int w = Width - 28; var one = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
-            TextRenderer.DrawText(g, dest == "" ? "Kvantový skok" : dest, small, new Rectangle(14, 8, w - 80, 20), Color.FromArgb(148, 163, 184), one);
-            TextRenderer.DrawText(g, far, small, new Rectangle(14 + w - 80, 8, 80, 20), Color.FromArgb(148, 163, 184), one | TextFormatFlags.Right);
-            TextRenderer.DrawText(g, time, time.Length > 9 ? mid : big, new Rectangle(14, 27, w, 40), Color.FromArgb(147, 197, 253), one | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            Theme.Corners(g, new Rectangle(0, 0, Width, Height)); using (var b = new SolidBrush(Color.FromArgb(30, 41, 59))) g.FillRectangle(b, 14, 71, w, 4);
-            using (var b = new SolidBrush(Color.FromArgb(59, 130, 246))) g.FillRectangle(b, 14, 71, (int)(w * Math.Max(0, Math.Min(1, done))), 4);
-        }
-        protected override void Dispose(bool all) { if (all) { big.Dispose(); mid.Dispose(); small.Dispose(); } base.Dispose(all); }
     }
 
     class FeaturesForm : Form
     {
-        public FeaturesForm(Settings cfg, bool panel, Action changed)
+        public FeaturesForm(Settings cfg, bool panel, Action changed, Action overlay)
         {
             Text = "Hlášení a funkce"; Font = new Font("Segoe UI", 9f); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
             var boxes = new List<CheckBox>(); bool bulk = false; int[] y = { 10, 10 }; int col = 0; var l = Features.List; if (!panel) { var k = new List<string>(); for (int i = 0; i < l.Length; i += 2) if (Array.IndexOf(Features.PanelOnly, l[i]) < 0) { k.Add(l[i]); k.Add(l[i + 1]); } l = k.ToArray(); }
@@ -950,15 +926,8 @@ tick();setInterval(tick,500);</script></body></html>";
             var all = new Button { Text = "Zapnout vše" }; all.SetBounds(14, b, 110, 28); all.Click += delegate { bulk = true; foreach (var c in boxes) c.Checked = true; bulk = false; changed(); };
             var none = new Button { Text = "Vypnout vše" }; none.SetBounds(132, b, 110, 28); none.Click += delegate { bulk = true; foreach (var c in boxes) c.Checked = false; bulk = false; changed(); };
             var tip = new Label { Text = "Platí hned a zapamatuje se." }; tip.SetBounds(254, b + 6, 210, 20);
-            // okenko s casem jde pri umistovani chytit mysi, jinak jim kliknuti prochazi do hry
-            JumpWindow place = null; var mv = new Button { Text = "Umístit čas do cíle…" }; mv.SetBounds(476, b, 160, 28);
-            Action stop = delegate { if (place == null) return; cfg.TimeAt = place.Location; place.Dispose(); place = null; mv.Text = "Umístit čas do cíle…"; changed(); };
-            mv.Click += delegate { if (place != null) { stop(); return; } place = new JumpWindow(true); place.Set("Přetáhni mě myší", "2:44", "12,5 Gm", 0.35); place.Put(cfg.TimeAt); place.Show(); mv.Text = "Hotovo, uložit"; };
-            FormClosed += delegate { stop(); };
-            TimeBoard bp = null; var bv = new Button { Text = "Umístit časovače…" }; bv.SetBounds(476, b + 34, 160, 28);
-            Action bstop = delegate { if (bp == null) return; cfg.BoardAt = bp.Location; bp.Dispose(); bp = null; bv.Text = "Umístit časovače…"; changed(); }; FormClosed += delegate { bstop(); };
-            bv.Click += delegate { if (bp != null) { bstop(); return; } bp = TimeBoard.Sample(cfg.BoardAt); bp.Show(); bv.Text = "Hotovo, uložit"; }; Controls.Add(bv);
-            Controls.AddRange(new Control[] { all, none, tip, mv }); ClientSize = new Size(650, b + 74);
+            var mv = new Button { Text = "Upravit overlay…" }; mv.SetBounds(476, b, 160, 28); mv.Click += delegate { overlay(); };
+            Controls.AddRange(new Control[] { all, none, tip, mv }); ClientSize = new Size(650, b + 40);
             Theme.Apply(this); foreach (Control x in Controls) if (x.Tag != null) x.ForeColor = Theme.Accent;
         }
     }

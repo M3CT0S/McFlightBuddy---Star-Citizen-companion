@@ -112,7 +112,7 @@ namespace Mektos
         public readonly List<Item> Prints = new List<Item>(), Refined = new List<Item>(); readonly HashSet<string> done = new HashSet<string>();
         public string ExitKind = "", ExitWhy = "", Station = "", Place = ""; public DateTime ExitAt, StationAt, PlaceAt, Closed; public volatile bool Running, Busy; public volatile int Left;
         public Action Ready; public event Action<string, Item> News; // jen z prave psaneho logu
-        bool inPu, live, dirty; DateTime last; readonly string path;
+        public bool HelmetOff; public readonly Dictionary<string, int> Hurt = new Dictionary<string, int>(); bool inPu, live, dirty; DateTime last; readonly string path;
 
         public GameLog(string state)
         {
@@ -140,7 +140,7 @@ namespace Mektos
         }
         static string Between(string l, string a, string b) { int i = l.IndexOf(a, StringComparison.Ordinal); if (i < 0) return ""; i += a.Length; int j = l.IndexOf(b, i, StringComparison.Ordinal); return j < 0 ? "" : l.Substring(i, j - i); }
         static bool Stamp(string l, out DateTime t) { t = DateTime.MinValue; return l.Length > 25 && l[0] == '<' && l[1] == '2' && DateTime.TryParseExact(l.Substring(1, 19), "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out t); }
-        public void Begin() { inPu = false; }
+        public void Begin() { inPu = false; HelmetOff = false; lock (this) Hurt.Clear(); }
         public void Line(string l)
         {
             DateTime t; if (!Stamp(l, out t)) return; last = t;
@@ -152,9 +152,16 @@ namespace Mektos
             }
             if (l.IndexOf("<SystemQuit>", StringComparison.Ordinal) >= 0) { if (inPu) { inPu = false; Exit(t, "zavreno", Between(l, "reason=", ",")); } return; }
             if (l.IndexOf("<RequestLocationInventory>", StringComparison.Ordinal) >= 0) { string p = Nice(Between(l, "inventory for Location[", "]")); if (p != "" && t >= StationAt) lock (this) { Station = p; StationAt = t; dirty = true; } return; }
-            int a = l.IndexOf("Added notification \"", StringComparison.Ordinal); if (a < 0) return; int b = l.IndexOf(": \" [", a, StringComparison.Ordinal); if (b < 0) return; string n = l.Substring(a + 20, b - a - 20);
-            if (n.StartsWith("Received Blueprint: ")) Add(Prints, "bp", n.Substring(20), t); else if (n.StartsWith("A Refinery Work Order has been Completed at ")) Add(Refined, "raf", n.Substring(44), t);
+            // helma: na hlave = Armor_Helmet, jinak ji drzi ruka nebo opasek
+            if (l.IndexOf("<AttachmentReceived>", StringComparison.Ordinal) >= 0)
+            {
+                string it = Between(l, "Attachment[", "]"), port = Between(l, "Port[", "]"); if (it.StartsWith("Inventory_LocalAttach")) return;
+                if (port == "Armor_Helmet") HelmetOff = false; else if (it.IndexOf("_helmet", StringComparison.OrdinalIgnoreCase) >= 0 && (port == "helmethook_attach" || port.StartsWith("weapon_attach_hand"))) HelmetOff = true; return;
+            }
+            int a = l.IndexOf("Added notification \"", StringComparison.Ordinal); if (a < 0) return; if (l.IndexOf("Medical Bed: The bed has restored", a, StringComparison.Ordinal) > 0) { lock (this) Hurt.Clear(); return; } int b = l.IndexOf(": \" [", a, StringComparison.Ordinal); if (b < 0) return; string n = l.Substring(a + 20, b - a - 20);
+            var im = hurt.Match(n); if (im.Success) { lock (this) Hurt[Injury.Limb(im.Groups[1].Value)] = int.Parse(im.Groups[2].Value); return; } if (n.StartsWith("Received Blueprint: ")) Add(Prints, "bp", n.Substring(20), t); else if (n.StartsWith("A Refinery Work Order has been Completed at ")) Add(Refined, "raf", n.Substring(44), t);
         }
+        static readonly Regex hurt = new Regex("^\\w+ Injury Detected - (.+?) - Tier ([1-3])");
         void Exit(DateTime t, string kind, string why) { if (t < ExitAt) return; lock (this) { ExitAt = t; ExitKind = kind; ExitWhy = why; dirty = true; } }
         void Add(List<Item> l, string kind, string name, DateTime t)
         {
@@ -164,7 +171,8 @@ namespace Mektos
         // soubor skoncil a hra nebezi: kdyz chybi ohlaseny konec, hra spadla
         public void Finish() { if (inPu) { inPu = false; Exit(last, "pad", ""); } }
         // misto z telemetrie; zona primeri mimo vesmirne teleso = stanice nebo mesto
-        static readonly Regex body = new Regex("^(Stanton|Pyro|Nyx|Castra|Magnus|Terra)( System)?$|^(Hurston|Crusader|ArcCorp|microTech|Arial|Aberdeen|Magda|Ita|Cellin|Daymar|Yela|Lyria|Wala|Calliope|Clio|Euterpe|Pyro [IV]+|Monox|Bloom|Terminus|Ignis|Vatra|Adir|Fairo|Fuego|Vuur)$", RegexOptions.IgnoreCase);
+        static readonly Regex body = new Regex("^(Stanton|Pyro|Nyx|Castra|Magnus|Terra)( System)?$|^(Hurston|Crusader|ArcCorp|microTech|Arial|Aberdeen|Magda|Ita|Cellin|Daymar|Yela|Lyria|Wala|Calliope|Clio|Euterpe|Pyro [IV]+|Monox|Bloom|Terminus|Ignis|Vatra|Adir|Fairo|Fuego|Vuur|Delamar)$", RegexOptions.IgnoreCase);
+        public static bool IsBody(string n) { return body.IsMatch(n) && !Regex.IsMatch(n, "^(Stanton|Pyro|Nyx|Castra|Magnus|Terra)( System)?$", RegexOptions.IgnoreCase); }
         public void See(Snap s, DateTime now)
         {
             if (!s.InGame || s.Place == "") return; var f = s.Place.Split(new[] { '›' }); string n = f[f.Length - 1].Trim();
@@ -185,13 +193,13 @@ namespace Mektos
         public void ReadOld(string dir)
         {
             string b = Path.Combine(dir, "logbackups"); if (!Directory.Exists(b)) return; var l = new List<FileInfo>(); foreach (var f in new DirectoryInfo(b).GetFiles("Game Build*.log")) if (!done.Contains(f.Name)) l.Add(f);
-            if (l.Count == 0) return; l.Sort((x, y) => x.LastWriteTimeUtc.CompareTo(y.LastWriteTimeUtc)); Left = l.Count; bool pu = inPu, lv = live; var la = last; live = false;
+            if (l.Count == 0) return; l.Sort((x, y) => x.LastWriteTimeUtc.CompareTo(y.LastWriteTimeUtc)); Left = l.Count; bool pu = inPu, lv = live, hel = HelmetOff; var la = last; live = false; Dictionary<string, int> hu; lock (this) hu = new Dictionary<string, int>(Hurt);
             foreach (var f in l)
             {
                 try { Begin(); using (var r = new StreamReader(Open(f.FullName), Encoding.UTF8)) { string x; while ((x = r.ReadLine()) != null) Line(x); } Finish(); } catch (IOException) { continue; } catch (UnauthorizedAccessException) { continue; }
                 lock (this) { done.Add(f.Name); dirty = true; } Left--;
             }
-            inPu = pu; live = lv; last = la;
+            inPu = pu; live = lv; last = la; HelmetOff = hel; lock (this) { Hurt.Clear(); foreach (var x in hu) Hurt[x.Key] = x.Value; }
         }
         long pos; string sign = ""; string rest = "";
         // precte, co do logu pribylo od minula
@@ -227,13 +235,13 @@ namespace Mektos
                         string dir = on() ? LiveDir(client()) : null;
                         if (dir != null && Directory.Exists(dir))
                         {
-                            if (n == 0) { Busy = true; ReadOld(dir); Busy = false; } else if (n % 200 == 0) ReadOld(dir);
+                            if (n == 0) { Busy = true; ReadOld(dir); Busy = false; } else if (n % 900 == 0) ReadOld(dir);
                             Follow(Path.Combine(dir, "Game.log")); if (!Running) Finish(); live = true;
                         }
-                        n++; if (dirty || n % 20 == 0) Save(DateTime.UtcNow); var rd = Ready; if (rd != null) { Ready = null; rd(); }
+                        n++; if (dirty || n % 80 == 0) Save(DateTime.UtcNow); var rd = Ready; if (rd != null) { Ready = null; rd(); }
                     }
                     catch (IOException) { } catch (UnauthorizedAccessException) { } catch (Exception ex) { Program.Trace("log hry: " + ex); Busy = false; return; }
-                    Thread.Sleep(3000);
+                    Thread.Sleep(Running ? 700 : 3000);
                 }
             }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
         }
@@ -251,32 +259,9 @@ namespace Mektos
     }
 
     // ---------- Casovace v okenku pres hru ----------
-    class TimeBoard : Form
+    class TimeBoard
     {
         public class Line { public string Name, Time; public double Done; public bool Ready; }
-        readonly bool move; List<Line> rows = new List<Line>(); Point grab; string was = ""; readonly Font f1 = new Font("Segoe UI", 9.5f), f2 = new Font("Segoe UI", 12f, FontStyle.Bold);
-        public TimeBoard(bool movable) { move = movable; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None; BackColor = Theme.Back; Opacity = 0.86; Text = "Časovače"; Size = new Size(250, 40); SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); if (move) Cursor = Cursors.SizeAll; }
-        protected override bool ShowWithoutActivation { get { return true; } }
-        protected override CreateParams CreateParams { get { var c = base.CreateParams; c.ExStyle |= 0x8 | 0x80 | 0x08000000 | 0x80000 | (move ? 0 : 0x20); return c; } }
-        public void Put(Point p)
-        {
-            foreach (var sc in Screen.AllScreens) if (p != Point.Empty && sc.Bounds.Contains(new Point(p.X + Width / 2, p.Y + 15))) { Location = p; return; }
-            var b = Screen.PrimaryScreen.Bounds; Location = new Point(b.Right - Width - 24, b.Y + b.Height / 5);
-        }
-        public void Set(List<Line> l) { string k = ""; foreach (var x in l) k += x.Name + x.Time + (int)(x.Done * 200); if (k == was) return; was = k; rows = l; int h = 10 + l.Count * 34; if (Height != h) Height = h; Invalidate(); }
-        protected override void OnMouseDown(MouseEventArgs e) { grab = e.Location; }
-        protected override void OnMouseMove(MouseEventArgs e) { if (move && e.Button == MouseButtons.Left) Location = new Point(Left + e.X - grab.X, Top + e.Y - grab.Y); }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics; g.Clear(BackColor); Theme.Corners(g, new Rectangle(0, 0, Width, Height)); int y = 6; var one = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;
-            foreach (var x in rows)
-            {
-                var c = x.Ready ? Theme.Good : Color.FromArgb(147, 197, 253); TextRenderer.DrawText(g, x.Name, f1, new Rectangle(12, y, Width - 104, 24), Theme.Text, one); TextRenderer.DrawText(g, x.Time, f2, new Rectangle(Width - 92, y, 80, 24), c, one | TextFormatFlags.Right);
-                using (var b = new SolidBrush(Color.FromArgb(30, 41, 59))) g.FillRectangle(b, 12, y + 26, Width - 24, 3); using (var b = new SolidBrush(c)) g.FillRectangle(b, 12, y + 26, (int)((Width - 24) * Math.Max(0, Math.Min(1, x.Done))), 3); y += 34;
-            }
-        }
-        protected override void Dispose(bool all) { if (all) { f1.Dispose(); f2.Dispose(); } base.Dispose(all); }
-        public static TimeBoard Sample(Point p) { var b = new TimeBoard(true); b.Set(new List<Line> { new Line { Name = "Přetáhni mě myší", Time = "12:34", Done = .6 }, new Line { Name = "Stileron", Time = "hotovo", Done = 1, Ready = true } }); b.Put(p); return b; }
         // nejblizsi casovace, hotove zustanou jeste 5 minut
         public static List<Line> Pick(Timers t, Hangar h, bool withHangar, DateTime now)
         {
@@ -295,12 +280,12 @@ namespace Mektos
     class HomeView : System.Windows.Forms.Panel
     {
         readonly Avionics av; readonly GameLog log; readonly Hangar hangar; public readonly List<string> Away = new List<string>(); readonly Font h1 = new Font("Segoe UI", 9f, FontStyle.Bold), big = new Font("Segoe UI", 13f, FontStyle.Bold), huge = new Font("Segoe UI", 22f, FontStyle.Bold), txt = new Font("Segoe UI", 9.5f);
-        public readonly Button Card = new Button { Text = "+ Tisk karty (30 min)" }, Ref = new Button { Text = "+ Rafinerie" }, Sync = new Button { Text = "Hangár se právě otevřel" }, Place = new Button { Text = "Umístit přes hru…" }; public readonly TextBox Name1 = new TextBox { Text = "Stileron" }, Time1 = new TextBox { Text = "1:30" };
+        public readonly Button Card = new Button { Text = "+ Tisk karty (30 min)" }, Ref = new Button { Text = "+ Rafinerie" }, Sync = new Button { Text = "Hangár se právě otevřel" }, Place = new Button { Text = "Upravit overlay…" }; public readonly TextBox Name1 = new TextBox { Text = "Stileron" }, Time1 = new TextBox { Text = "1:30" };
         readonly List<KeyValuePair<Rectangle, int>> dels = new List<KeyValuePair<Rectangle, int>>(); readonly ToolTip tip = new ToolTip();
         public HomeView(Avionics a, GameLog l, Hangar h)
         {
             av = a; log = l; hangar = h; SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); AutoScroll = false;
-            Controls.AddRange(new Control[] { Name1, Time1, Ref, Card, Sync, Place }); tip.SetToolTip(Time1, "Doba jako hodiny:minuty, třeba 1:30, nebo jen minuty"); tip.SetToolTip(Sync, "Klikni ve chvíli, kdy v hangáru zezelená poslední světlo. Hodí se po patchi, když čas nesedí."); tip.SetToolTip(Place, "Kde se mají časovače ukazovat přes hru");
+            Controls.AddRange(new Control[] { Name1, Time1, Ref, Card, Sync, Place }); tip.SetToolTip(Time1, "Doba jako hodiny:minuty, třeba 1:30, nebo jen minuty"); tip.SetToolTip(Sync, "Klikni ve chvíli, kdy v hangáru zezelená poslední světlo. Hodí se po patchi, když čas nesedí."); tip.SetToolTip(Place, "Co a kde se ukazuje přes hru");
         }
         Rectangle A, B, C, D;
         protected override void OnLayout(LayoutEventArgs e)
@@ -396,13 +381,13 @@ namespace Mektos
     // ---------- Komodity z UEX ----------
     class Uex
     {
-        public class P { public string What, Where; public double Buy, Sell, Stock, Want; public DateTime At; }
+        public class P { public int Terminal; public string What, Where; public double Buy, Sell, Stock, Want; public DateTime At; }
         public class Sum { public string What; public P Buy, Sell; public double Gain { get { return Buy == null || Sell == null ? double.NaN : Sell.Sell - Buy.Buy; } } }
         public static List<P> Read(string json)
         {
             var o = new List<P>(); foreach (var x in Json.List(Json.Parse(json), "data"))
             {
-                var p = new P { What = Json.Str(x, "commodity_name"), Where = Json.Str(x, "terminal_name"), Buy = Json.Num(x, "price_buy"), Sell = Json.Num(x, "price_sell"), Stock = Json.Num(x, "scu_buy"), Want = Json.Num(x, "scu_sell"), At = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(Math.Max(0, Json.Num(x, "date_modified"))) };
+                var p = new P { Terminal = (int)Json.Num(x, "id_terminal"), What = Json.Str(x, "commodity_name"), Where = Json.Str(x, "terminal_name"), Buy = Json.Num(x, "price_buy"), Sell = Json.Num(x, "price_sell"), Stock = Json.Num(x, "scu_buy"), Want = Json.Num(x, "scu_sell"), At = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(Math.Max(0, Json.Num(x, "date_modified"))) };
                 if (p.What != "" && p.Where != "" && (p.Buy > 0 || p.Sell > 0)) o.Add(p);
             }
             return o;

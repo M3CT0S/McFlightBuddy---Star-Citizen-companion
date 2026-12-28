@@ -1,3 +1,3 @@
-1.6.1
-55f43ded6a8c7b38d0045f674b6065cabe6e12cc5436ffcd15277b4f3567c08f
-oprava tlačítka pro aktualizaci
+1.7
+f50f78e735a1b6acd4d13f3d19d8e8377d1ccf6f5e6171857a1764040ca02470
+Upravit overlay, rychlost skoku, výška, zranění, alarm bez helmy, info o cíli skoku
