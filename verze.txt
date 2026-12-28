@@ -1,3 +1,3 @@
-1.10.0
-579b6ae9b269b9cf143e7c3eb2c415393ea593a63c229aef8a3249887029063e
-Nová karta Zvuk: hlasitost, hlasatel a u každého upozornění vlastní zvuk, hlas, kontrolky a jejich blikání. Přibylo 18 zvuků radarových varovačů skutečných letadel.
+1.11.0
+8b19a4b39b351183e7051d15a12ab8e061d18db267898da43c6c33a72e71853d
+Karta Zvuk: kliknutím na kontrolky nastavíš L, N a R každou zvlášť, barvu, blikání i jas.

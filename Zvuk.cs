@@ -79,7 +79,7 @@ namespace Mektos
     }
 
     // Jak se chova jedno upozorneni. Prazdne = puvodni chovani.
-    class AlertSet { public bool Off, Mute; public string Led = "", Pace = "", Tone = ""; public bool Plain { get { return !Off && !Mute && Led == "" && Pace == "" && Tone == ""; } } }
+    class AlertSet { public bool Off, Mute; public string Led = "", Tone = ""; public bool Plain { get { return !Off && !Mute && Led == "" && Tone == ""; } } }
 
     static class Alerts
     {
@@ -104,19 +104,100 @@ namespace Mektos
         // ma program vlastni puvodni zvuk, nebo hlaseni jen mluvi
         public static bool Toned(string id) { return Array.IndexOf(new[] { "lock", "missile", "radar", "gear", "shields", "hull50", "hull25", "sinkrate", "suffocating", "pullup", "toolow", "refinery", "refused" }, id) >= 0; }
         public static string DefLed(string id) { return id == "lock" ? "n-cr" : id == "missile" ? "v-cr" : id == "gear" ? "v-or" : id == "shields" ? "str" : id == "hull50" ? "l-or" : id == "hull25" ? "l-cr" : id == "radar" || Callouts.IsWarning(id) ? "n-or" : "nic"; }
+        public static LedPlan Default(string id) { string k = "/" + id; lock (defs) { LedPlan p; if (!defs.TryGetValue(k, out p)) defs[k] = p = LedPlan.Preset(DefLed(id), DefPace(id)); return p; } } static readonly Dictionary<string, LedPlan> defs = new Dictionary<string, LedPlan>();
         // sviti celou dobu, dokud potiz trva
         public static bool Lasting(string id) { return id == "missile" || id == "shields" || id == "hull50" || id == "hull25"; }
-        public static string DefPace(string id) { return id == "lock" || id == "gear" ? "zvuk" : "norm"; }
-        public static readonly string[] Leds = { "nic", "Žádné", "n-or", "N oranžově", "n-cr", "N červeně", "l-or", "L oranžově", "l-cr", "L červeně", "v-or", "Všechny oranžově", "v-cr", "Všechny červeně", "v-ze", "Všechny zeleně", "str", "Oranžová/červená", "beh", "Červená běží" };
-        public static readonly string[] Paces = { "zvuk", "Podle zvuku", "pomalu", "Pomalu", "norm", "Normálně", "rychle", "Rychle", "stale", "Svítí stále" };
-        public static string NameIn(string[] l, string p) { int i = Array.IndexOf(l, p); return i < 0 ? l[1] : l[i + 1]; }
-        // N = 1, L = 2, R = 4 zelena; << 3 cervena; obe = oranzova. under = co by svitilo jinak, beat = rytmus zvuku
-        public static byte Light(string p, byte under, double ms, string pace, bool? beat)
+        public static string DefPace(string id) { return id == "lock" || id == "gear" ? "zvuk" : id == "hull50" ? "pomalu" : "norm"; }
+        public static readonly string[] Leds = { "nic", "Žádné", "n-or", "N oranžově", "n-cr", "N červeně", "l-or", "L oranžově", "l-cr", "L červeně", "v-or", "Všechny oranžově", "v-cr", "Všechny červeně", "v-ze", "Všechny zeleně", "str", "Střídá oranžovou a červenou", "beh", "Červená běží" };
+    }
+
+    // Co dela kazda ze tri kontrolek pri upozorneni. Poradi L, N, R jako na panelu.
+    class LedPlan
+    {
+        public static readonly string[] Names = { "L", "N", "R" }; public static readonly int[] Bit = { 2, 1, 4 };
+        public static readonly string[] Colors = { "-", "Neměnit", "ze", "Zelená", "or", "Oranžová", "cr", "Červená", "0", "Zhasnout" }, Between = { "0", "Zhasnutá", "ze", "Zelená", "or", "Oranžová", "cr", "Červená" },
+            Paces = { "zvuk", "Podle zvuku", "zvuk2", "Opačně než zvuk", "pomalu", "Pomalu", "norm", "Normálně", "opacne", "Normálně, na střídačku", "rychle", "Rychle", "postup", "Postupně L, N, R", "stale", "Svítí stále" }, Bright = { "0", "Jako celkový jas", "1", "Plný", "2", "Tlumený", "3", "Nejslabší" };
+        // barva pri bliknuti, barva mezi bliknutimi, rytmus, jas
+        public readonly string[] A = { "-", "-", "-" }, B = { "0", "0", "0" }, P = { "norm", "norm", "norm" }; public readonly int[] J = new int[3];
+        static readonly Dictionary<string, LedPlan> known = new Dictionary<string, LedPlan>();
+        public static LedPlan Preset(string p, string pace)
         {
-            int half = pace == "pomalu" ? 500 : pace == "rychle" ? 100 : 200; bool on = beat ?? (pace == "stale" || (long)(ms / half) % 2 == 0);
-            if (p == "n-or" || p == "n-cr") return (byte)(under & ~9 | (!on ? 0 : p == "n-or" ? 9 : 8)); if (p == "l-or" || p == "l-cr") return (byte)(under & ~18 | (!on ? 0 : p == "l-or" ? 18 : 16));
-            if (p == "str") return (byte)(on ? 63 : 56); if (p == "beh") { if (beat == false) return 0; long k = (long)(ms / half) % 3; return (byte)(k == 0 ? 16 : k == 1 ? 8 : 32); }
-            return p == "v-or" ? (byte)(on ? 63 : 0) : p == "v-cr" ? (byte)(on ? 56 : 0) : p == "v-ze" ? (byte)(on ? 7 : 0) : under;
+            var o = new LedPlan(); string c = p.EndsWith("-or") || p == "str" ? "or" : p.EndsWith("-ze") ? "ze" : p == "nic" ? "-" : "cr";
+            for (int i = 0; i < 3; i++) { if (p.StartsWith("n-") && i != 1 || p.StartsWith("l-") && i != 0) continue; o.A[i] = c; if (p == "str") o.B[i] = "cr"; o.P[i] = p == "beh" ? "postup" : pace; } return o;
+        }
+        static bool In(string[] l, string v) { return Array.IndexOf(l, v) >= 0 && Array.IndexOf(l, v) % 2 == 0; }
+        // null = text neni plan
+        public static LedPlan Read(string s)
+        {
+            var q = s.Split(new[] { ';' }); if (q.Length != 3) return null; var o = new LedPlan();
+            for (int i = 0; i < 3; i++) { var w = q[i].Split(new[] { ',' }); if (w.Length != 4 || !In(Colors, w[0]) || !In(Between, w[1]) || !In(Paces, w[2]) || !In(Bright, w[3])) return null; o.A[i] = w[0]; o.B[i] = w[1]; o.P[i] = w[2]; o.J[i] = w[3][0] - '0'; } return o;
+        }
+        public static LedPlan Get(string s) { lock (known) { LedPlan o; if (!known.TryGetValue(s, out o)) known[s] = o = Read(s); return o; } }
+        public override string ToString() { string o = ""; for (int i = 0; i < 3; i++) o += (i == 0 ? "" : ";") + A[i] + "," + B[i] + "," + P[i] + "," + J[i]; return o; }
+        public bool Empty { get { return A[0] == "-" && A[1] == "-" && A[2] == "-"; } }
+        public bool BySound { get { for (int i = 0; i < 3; i++) if (A[i] != "-" && P[i].StartsWith("zvuk")) return true; return false; } }
+        public bool Slow { get { for (int i = 0; i < 3; i++) if (A[i] != "-" && (P[i] == "pomalu" || P[i] == "postup")) return true; return false; } }
+        public string Short { get { string s = null; for (int i = 0; i < 3; i++) if (A[i] != "-") { string n = A[i] == "0" ? "zhasne" : NameIn(Paces, P[i]).ToLower(); if (s != null && s != n) return "každá jinak"; s = n; } return s ?? "žádné"; } }
+        public static string NameIn(string[] l, string p) { int i = Array.IndexOf(l, p); return i < 0 ? l[1] : l[i + 1]; }
+        static int Code(string c, int bit) { return c == "ze" ? bit : c == "cr" ? bit << 3 : c == "or" ? bit * 9 : 0; }
+        bool Lit(int i, double ms, bool? beat)
+        {
+            string p = P[i]; if (p == "stale") return true; if (p == "postup") return (long)(ms / 200) % 3 == i; bool even = (long)(ms / (p == "pomalu" ? 500 : p == "rychle" ? 100 : 200)) % 2 == 0;
+            return p == "zvuk" ? beat ?? even : p == "zvuk2" ? !(beat ?? even) : p == "opacne" ? !even : even;
+        }
+        // N = 1, L = 2, R = 4 zelena; << 3 cervena; obe = oranzova. under = co by svitilo jinak. jas: 2 bity na kontrolku ve stejnem poradi
+        public byte Light(byte under, ref int jas, double ms, bool? beat)
+        {
+            int o = under; for (int i = 0; i < 3; i++) { if (A[i] == "-") continue; int k = i == 0 ? 2 : i == 1 ? 0 : 4; o = o & ~(Bit[i] * 9) | Code(Lit(i, ms, beat) ? A[i] : B[i], Bit[i]); jas = jas & ~(3 << k) | J[i] << k; } return (byte)o;
+        }
+        public static Color Paint(string c) { return c == "ze" ? Color.FromArgb(70, 220, 95) : c == "cr" ? Color.FromArgb(255, 60, 50) : c == "or" ? Color.FromArgb(255, 160, 30) : Color.FromArgb(48, 51, 56); }
+        public static void Dot(Graphics g, Rectangle r, string c, string t, Font f)
+        {
+            var was = g.SmoothingMode; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; bool lit = c != "-" && c != "0";
+            if (lit && r.Width > 30) using (var h = new SolidBrush(Color.FromArgb(55, Paint(c)))) g.FillEllipse(h, r.X - 7, r.Y - 7, r.Width + 14, r.Height + 14);
+            if (c == "-") using (var p = new Pen(Theme.Border)) g.DrawEllipse(p, r); else using (var b = new SolidBrush(Paint(c))) g.FillEllipse(b, r); g.SmoothingMode = was;
+            TextRenderer.DrawText(g, t, f, r, lit ? Color.Black : Theme.Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+    }
+
+    // ---------- Okenko: co dela ktera kontrolka ----------
+    class LedDialog : Form
+    {
+        class Lamps : Control { public int Bits; public LedPlan Plan; public Lamps() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); }
+            protected override void OnPaint(PaintEventArgs e) { var g = e.Graphics; g.Clear(Theme.Card); using (var p = new Pen(Theme.Border)) g.DrawRectangle(p, 0, 0, Width - 1, Height - 1); for (int i = 0; i < 3; i++) { int b = Bits & LedPlan.Bit[i] * 9; string c = b == 0 ? Plan.A[i] == "-" ? "-" : "0" : b == LedPlan.Bit[i] ? "ze" : b == LedPlan.Bit[i] * 8 ? "cr" : "or"; LedPlan.Dot(g, new Rectangle(Width / 6 + i * Width / 3 - 20, i == 1 ? 14 : 44, 40, 40), c, LedPlan.Names[i], Font); } } }
+        public LedPlan Plan; readonly Lamps view = new Lamps(); readonly ComboBox[,] cb = new ComboBox[3, 4]; bool filling; readonly System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer { Interval = 30 };
+        // show = ukazat rovnou i na panelu, play = prehrat upozorneni
+        public LedDialog(string id, string title, LedPlan now, LedPlan original, Action<LedPlan> show, Action play)
+        {
+            Plan = LedPlan.Read(now.ToString()); Text = "Kontrolky: " + title; Font = new Font("Segoe UI", 9f); ClientSize = new Size(664, 418); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
+            const int x0 = 128, cw = 174; view.SetBounds(x0, 12, 3 * cw, 98); view.Plan = Plan; view.Font = new Font("Segoe UI", 11f, FontStyle.Bold); Controls.Add(view);
+            string[] rows = { "Barva", "Mezi bliknutími", "Blikání", "Jas" }; string[][] lists = { LedPlan.Colors, LedPlan.Between, LedPlan.Paces, LedPlan.Bright };
+            for (int k = 0; k < 4; k++)
+            {
+                int y = 124 + k * 36; var l = new Label { Text = rows[k] }; l.SetBounds(14, y + 4, 110, 20); Controls.Add(l);
+                for (int i = 0; i < 3; i++) { int a = i, q = k; var c = cb[i, k] = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, DropDownWidth = 180 }; c.SetBounds(x0 + i * cw + 4, y, cw - 8, 24); for (int n = 1; n < lists[k].Length; n += 2) c.Items.Add(lists[k][n]); c.SelectedIndexChanged += delegate { if (!filling) Pick(a, q, lists[q][c.SelectedIndex * 2], show, play); }; Controls.Add(c); }
+            }
+            var tip = new Label { Text = "Jas ovlivňuje pouze Flight Panel, kontrolky na obrazovce svítí vždy stejně.", Tag = 1 }; tip.SetBounds(x0 + 4, 268, 520, 20); Controls.Add(tip);
+            var lp = new Label { Text = "Rychlá volba" }; lp.SetBounds(14, 304, 110, 20); var pre = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; pre.SetBounds(x0 + 4, 300, 220, 24); for (int n = 1; n < Alerts.Leds.Length; n += 2) pre.Items.Add(Alerts.Leds[n]);
+            pre.SelectedIndexChanged += delegate { if (pre.SelectedIndex < 0) return; Load1(LedPlan.Preset(Alerts.Leds[pre.SelectedIndex * 2], "norm"), show); };
+            var same = new Button { Text = "Všechny jako L" }; same.SetBounds(x0 + 234, 298, 130, 28); same.Click += delegate { for (int i = 1; i < 3; i++) { Plan.A[i] = Plan.A[0]; Plan.B[i] = Plan.B[0]; Plan.P[i] = Plan.P[0]; Plan.J[i] = Plan.J[0]; } Load1(Plan, show); };
+            var orig = new Button { Text = "Původní" }; orig.SetBounds(x0 + 372, 298, 110, 28); orig.Click += delegate { Load1(original, show); };
+            var info = new Label { Text = "Když máš panel připojený, vidíš výsledek rovnou na něm. „Neměnit“ nechá kontrolku ukazovat to, co ukazuje teď, třeba podvozek.", Tag = 1 }; info.SetBounds(14, 336, 636, 34);
+            var pl = new Button { Text = "▶ Přehrát se zvukem" }; pl.SetBounds(14, 378, 160, 28); pl.Click += delegate { play(); }; var ok = new Button { Text = "Uložit", DialogResult = DialogResult.OK }; ok.SetBounds(434, 378, 104, 28); var no = new Button { Text = "Zrušit", DialogResult = DialogResult.Cancel }; no.SetBounds(546, 378, 104, 28); AcceptButton = ok; CancelButton = no;
+            Controls.AddRange(new Control[] { lp, pre, same, orig, info, pl, ok, no }); Theme.Apply(this); Theme.Paint(ok, true); foreach (Control c in Controls) if (c.Tag != null) c.ForeColor = Theme.Dim; Load1(Plan, show);
+            tm.Tick += delegate { int j = 0; int b = Plan.Light(0, ref j, DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerMillisecond, Sound.Beat(id)); if (b != view.Bits) { view.Bits = b; view.Invalidate(); } }; tm.Start(); FormClosed += delegate { tm.Dispose(); };
+        }
+        void Load1(LedPlan p, Action<LedPlan> show)
+        {
+            Plan = LedPlan.Read(p.ToString()); view.Plan = Plan; filling = true;
+            for (int i = 0; i < 3; i++) { cb[i, 0].SelectedIndex = Array.IndexOf(LedPlan.Colors, Plan.A[i]) / 2; cb[i, 1].SelectedIndex = Array.IndexOf(LedPlan.Between, Plan.B[i]) / 2; cb[i, 2].SelectedIndex = Array.IndexOf(LedPlan.Paces, Plan.P[i]) / 2; cb[i, 3].SelectedIndex = Plan.J[i]; }
+            filling = false; Gray(); view.Invalidate(); show(Plan);
+        }
+        void Gray() { for (int i = 0; i < 3; i++) { bool on = Plan.A[i] != "-"; cb[i, 1].Enabled = on && Plan.A[i] != "0" && Plan.P[i] != "stale"; cb[i, 2].Enabled = on && Plan.A[i] != "0"; cb[i, 3].Enabled = on && Plan.A[i] != "0"; } }
+        void Pick(int i, int k, string v, Action<LedPlan> show, Action play)
+        {
+            if (k == 0) { Plan.A[i] = v; if (v == "0") { Plan.B[i] = "0"; filling = true; cb[i, 1].SelectedIndex = 0; filling = false; } } else if (k == 1) Plan.B[i] = v; else if (k == 2) Plan.P[i] = v; else Plan.J[i] = v[0] - '0';
+            Gray(); view.Invalidate(); show(Plan); if (k == 2 && v.StartsWith("zvuk")) play();
         }
     }
 
@@ -125,9 +206,10 @@ namespace Mektos
     {
         const string Orig = "Původní", None = "Žádný"; readonly Settings cfg; readonly Action save; readonly Action<string> test; readonly DataGridView grid = new DataGridView(); bool filling; readonly Label note = new Label();
         readonly CheckBox cbVoice = new CheckBox();
-        public SoundPage(Settings c, CheckBox master, Action saveCfg, Action voice, Action<string> tryIt, Action commands)
+        readonly Action<string, LedPlan> preview;
+        public SoundPage(Settings c, CheckBox master, Action saveCfg, Action voice, Action<string> tryIt, Action<string, LedPlan> showLeds, Action commands)
         {
-            cfg = c; save = saveCfg; test = tryIt; int demo = 0;
+            cfg = c; save = saveCfg; test = tryIt; preview = showLeds; int demo = 0;
             var top = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = 158 };
             master.Text = "Zvuky zapnuté"; master.SetBounds(12, 8, 130, 24); cbVoice.Text = "Hlas zapnutý"; cbVoice.Checked = cfg.Voice; cbVoice.SetBounds(12, 40, 130, 24); cbVoice.CheckedChanged += delegate { cfg.Voice = Voice.On = cbVoice.Checked; save(); Hint(); }; top.Controls.Add(master); top.Controls.Add(cbVoice);
             Sound.Volume = cfg.Volume; Sound.ToneGain = cfg.ToneVol / 100.0; Sound.VoiceGain = cfg.VoiceVol / 100.0;
@@ -140,12 +222,14 @@ namespace Mektos
             Btn(top, "Přidat vlastní zvuk…", 12, 106, 150, delegate { AddOwn(); }); Btn(top, "Zapnout vše", 170, 106, 96, delegate { All(true); }); Btn(top, "Vypnout vše", 274, 106, 96, delegate { All(false); }); Btn(top, "Vrátit původní", 378, 106, 110, delegate { if (MessageBox.Show(this, "Vrátit u všech upozornění původní zvuky, hlas a kontrolky?", Program.Title, MessageBoxButtons.YesNo) != DialogResult.Yes) return; cfg.Alert.Clear(); foreach (var x in Alerts.All) if (cfg.Opt.ContainsKey(Features.Of(x.Id))) cfg.Opt[Features.Of(x.Id)] = true; save(); Fill(); }); Btn(top, "Zastavit zvuk", 496, 106, 104, delegate { Sound.Stop(); });
             note.AutoEllipsis = true; note.SetBounds(12, 138, 820, 18); top.Controls.Add(note);
             grid.Dock = DockStyle.Fill; grid.ScrollBars = ScrollBars.Vertical; grid.AllowUserToAddRows = grid.AllowUserToDeleteRows = grid.AllowUserToResizeRows = false; grid.RowHeadersVisible = false; grid.MultiSelect = false; grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect; grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill; grid.EditMode = DataGridViewEditMode.EditOnEnter;
-            grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Hlásit", FillWeight = 42, FlatStyle = FlatStyle.Flat }); grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Upozornění", FillWeight = 165, ReadOnly = true }); grid.Columns.Add(Drop("Zvuk", 210)); grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Hlas", FillWeight = 38, FlatStyle = FlatStyle.Flat }); grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Co řekne", FillWeight = 115, ReadOnly = true }); grid.Columns.Add(Drop("Kontrolky", 116)); grid.Columns.Add(Drop("Blikání", 88)); grid.Columns.Add(new DataGridViewButtonColumn { HeaderText = "Zkouška", FillWeight = 56, FlatStyle = FlatStyle.Flat, DefaultCellStyle = new DataGridViewCellStyle { BackColor = Theme.Field, SelectionBackColor = Theme.Field, Alignment = DataGridViewContentAlignment.MiddleCenter } });
+            grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Hlásit", FillWeight = 42, FlatStyle = FlatStyle.Flat }); grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Upozornění", FillWeight = 165, ReadOnly = true }); grid.Columns.Add(Drop("Zvuk", 210)); grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Hlas", FillWeight = 38, FlatStyle = FlatStyle.Flat }); grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Co řekne", FillWeight = 115, ReadOnly = true }); grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Kontrolky (klikni)", FillWeight = 204, ReadOnly = true }); grid.Columns.Add(new DataGridViewButtonColumn { HeaderText = "Zkouška", FillWeight = 56, FlatStyle = FlatStyle.Flat, DefaultCellStyle = new DataGridViewCellStyle { BackColor = Theme.Field, SelectionBackColor = Theme.Field, Alignment = DataGridViewContentAlignment.MiddleCenter } });
             foreach (DataGridViewColumn x in grid.Columns) x.SortMode = DataGridViewColumnSortMode.NotSortable;
             grid.DataError += delegate(object o, DataGridViewDataErrorEventArgs e) { e.ThrowException = false; };
             grid.CurrentCellDirtyStateChanged += delegate { if (grid.IsCurrentCellDirty && !filling) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
             grid.CellValueChanged += delegate(object o, DataGridViewCellEventArgs e) { if (!filling && e.RowIndex >= 0) Changed(e.RowIndex, e.ColumnIndex); };
-            grid.CellContentClick += delegate(object o, DataGridViewCellEventArgs e) { if (e.RowIndex >= 0 && e.ColumnIndex == 7 && grid.Rows[e.RowIndex].Tag != null) test((string)grid.Rows[e.RowIndex].Tag); };
+            grid.CellContentClick += delegate(object o, DataGridViewCellEventArgs e) { if (e.RowIndex >= 0 && e.ColumnIndex == 6 && grid.Rows[e.RowIndex].Tag != null) test((string)grid.Rows[e.RowIndex].Tag); };
+            grid.CellClick += delegate(object o, DataGridViewCellEventArgs e) { if (e.RowIndex >= 0 && e.ColumnIndex == 5 && grid.Rows[e.RowIndex].Tag != null) EditLeds(grid.Rows[e.RowIndex]); };
+            grid.CellMouseMove += delegate(object o, DataGridViewCellMouseEventArgs e) { grid.Cursor = e.RowIndex >= 0 && e.ColumnIndex == 5 && grid.Rows[e.RowIndex].Tag != null ? Cursors.Hand : Cursors.Default; }; grid.CellPainting += DrawLeds;
             Controls.Add(grid); Controls.Add(top);
         }
         static DataGridViewComboBoxColumn Drop(string t, int w) { return new DataGridViewComboBoxColumn { HeaderText = t, FillWeight = w, DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing, FlatStyle = FlatStyle.Flat, MaxDropDownItems = 20 }; }
@@ -158,7 +242,7 @@ namespace Mektos
             int lw = t.Length > 10 ? 104 : 42; Lab(p, t, x, 11, lw); var n = new Label { Text = v + " %" }; n.SetBounds(x + 194, 11, 38, 20); var b = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, SmallChange = 5, LargeChange = 10, Value = v }; b.SetBounds(x + lw, 8, 192 - lw, 24);
             b.ValueChanged += delegate { n.Text = b.Value + " %"; set(b.Value); }; b.MouseUp += delegate { save(); test(sample); }; b.KeyUp += delegate { save(); }; p.Controls.Add(n); p.Controls.Add(b);
         }
-        public void Hint() { bool off = !cfg.Sound || cfg.Volume == 0; note.Text = !cfg.Sound ? "Zvuky jsou vypnuté. Zkoušku uslyšíš, ale při hře bude ticho." : cfg.Volume == 0 ? "Celková hlasitost je na nule." : !cfg.Voice ? "Hlas je vypnutý, uslyšíš jen zvuky." : "Klikni na zvuk, kontrolky nebo blikání a vyber jiné, hned se přehrají. Zkouška nic neposílá do hry."; note.ForeColor = off || !cfg.Voice ? Theme.Warn : Theme.Dim; }
+        public void Hint() { bool off = !cfg.Sound || cfg.Volume == 0; note.Text = !cfg.Sound ? "Zvuky jsou vypnuté. Zkoušku uslyšíš, ale při hře bude ticho." : cfg.Volume == 0 ? "Celková hlasitost je na nule." : !cfg.Voice ? "Hlas je vypnutý, uslyšíš jen zvuky." : "Klikni na zvuk a vyber jiný, hned se přehraje. Kliknutím na kontrolky nastavíš každou zvlášť. Zkouška nic neposílá do hry."; note.ForeColor = off || !cfg.Voice ? Theme.Warn : Theme.Dim; }
         public void Fill()
         {
             filling = true; int keep = grid.FirstDisplayedScrollingRowIndex; if (grid.IsCurrentCellInEditMode) grid.EndEdit(); grid.Rows.Clear(); var tones = ToneBank.Names(); string group = "";
@@ -166,26 +250,40 @@ namespace Mektos
             {
                 if (x.Group != group)
                 {
-                    group = x.Group; var h = new DataGridViewRow(); for (int i = 0; i < 8; i++) h.Cells.Add(new DataGridViewTextBoxCell { Value = i == 1 ? group : "" }); h.DefaultCellStyle.BackColor = h.DefaultCellStyle.SelectionBackColor = Theme.Card; h.DefaultCellStyle.ForeColor = h.DefaultCellStyle.SelectionForeColor = Theme.Accent; grid.Rows.Add(h); h.ReadOnly = true;
+                    group = x.Group; var h = new DataGridViewRow(); for (int i = 0; i < 7; i++) h.Cells.Add(new DataGridViewTextBoxCell { Value = i == 1 ? group : "" }); h.DefaultCellStyle.BackColor = h.DefaultCellStyle.SelectionBackColor = Theme.Card; h.DefaultCellStyle.ForeColor = h.DefaultCellStyle.SelectionForeColor = Theme.Accent; grid.Rows.Add(h); h.ReadOnly = true;
                 }
                 var a = cfg.Of(x.Id); string say; if (!cfg.Say.TryGetValue(x.Id, out say)) say = ""; int r = grid.Rows.Add(); var g = grid.Rows[r]; g.Tag = x.Id;
                 var tc = (DataGridViewComboBoxCell)g.Cells[2]; if (Alerts.Toned(x.Id)) tc.Items.Add(Orig); tc.Items.Add(None); foreach (var n in tones) tc.Items.Add(n); string tv = a.Tone == "" ? Alerts.Toned(x.Id) ? Orig : None : a.Tone == "-" ? None : a.Tone; if (!tc.Items.Contains(tv)) tc.Items.Add(tv);
-                var lc = (DataGridViewComboBoxCell)g.Cells[5]; for (int i = 1; i < Alerts.Leds.Length; i += 2) lc.Items.Add(Alerts.Leds[i]); var pc = (DataGridViewComboBoxCell)g.Cells[6]; for (int i = 1; i < Alerts.Paces.Length; i += 2) pc.Items.Add(Alerts.Paces[i]);
-                g.Cells[0].Value = cfg.On(x.Id); g.Cells[1].Value = x.Name; tc.Value = tv; g.Cells[3].Value = say != "" && !a.Mute; if (say == "") g.Cells[3].ReadOnly = true; g.Cells[4].Value = say; lc.Value = Alerts.NameIn(Alerts.Leds, cfg.LedOf(x.Id)); pc.Value = Alerts.NameIn(Alerts.Paces, a.Pace == "" ? Alerts.DefPace(x.Id) : a.Pace); g.Cells[7].Value = "▶"; Paint1(g);
+                g.Cells[0].Value = cfg.On(x.Id); g.Cells[1].Value = x.Name; tc.Value = tv; g.Cells[3].Value = say != "" && !a.Mute; if (say == "") g.Cells[3].ReadOnly = true; g.Cells[4].Value = say; g.Cells[5].Value = cfg.Lamps(x.Id).Short; g.Cells[6].Value = "▶"; Paint1(g);
             }
             grid.CurrentCell = grid.Rows[1].Cells[1]; filling = false; if (keep > 0 && keep < grid.Rows.Count) try { grid.FirstDisplayedScrollingRowIndex = keep; } catch (InvalidOperationException) { } Hint();
         }
-        void Paint1(DataGridViewRow g) { string id = (string)g.Tag; var a = cfg.Of(id); bool on = cfg.On(id); g.DefaultCellStyle.ForeColor = on ? Theme.Text : Theme.Dim; g.Cells[4].Style.ForeColor = Theme.Dim; g.Cells[2].Style.ForeColor = !on ? Theme.Dim : a.Tone != "" ? Theme.Accent : Theme.Text; g.Cells[5].Style.ForeColor = !on ? Theme.Dim : a.Led != "" ? Theme.Accent : Theme.Text; g.Cells[6].Style.ForeColor = !on || cfg.LedOf(id) == "nic" ? Theme.Dim : a.Pace != "" ? Theme.Accent : Theme.Text; }
+        void Paint1(DataGridViewRow g) { string id = (string)g.Tag; var a = cfg.Of(id); bool on = cfg.On(id); g.DefaultCellStyle.ForeColor = on ? Theme.Text : Theme.Dim; g.Cells[4].Style.ForeColor = Theme.Dim; g.Cells[2].Style.ForeColor = !on ? Theme.Dim : a.Tone != "" ? Theme.Accent : Theme.Text; }
+        void EditLeds(DataGridViewRow g)
+        {
+            string id = (string)g.Tag, was = cfg.Of(id).Led; var def = Alerts.Default(id);
+            using (var d = new LedDialog(id, (string)g.Cells[1].Value, cfg.Lamps(id), def, delegate(LedPlan p) { preview(id, p); }, delegate { test(id); }))
+            {
+                bool ok = d.ShowDialog(this) == DialogResult.OK; preview("", null); if (!ok) return;
+                string s = d.Plan.ToString(); if (s == was) return; if (s == def.ToString()) { if (was == "") return; s = ""; } cfg.Edit(id).Led = s; save(); g.Cells[5].Value = cfg.Lamps(id).Short; grid.InvalidateRow(g.Index);
+            }
+        }
+        // tri kontrolky v barvach, ktere pri upozorneni ukazou, a jak blikaji
+        void DrawLeds(object o, DataGridViewCellPaintingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex != 5 || grid.Rows[e.RowIndex].Tag == null) return; string id = (string)grid.Rows[e.RowIndex].Tag; var p = cfg.Lamps(id); bool on = cfg.On(id); e.PaintBackground(e.CellBounds, (e.State & DataGridViewElementStates.Selected) != 0);
+            var r = new Rectangle(e.CellBounds.X + 3, e.CellBounds.Y + 2, e.CellBounds.Width - 8, e.CellBounds.Height - 6); using (var b = new SolidBrush(Theme.Field)) e.Graphics.FillRectangle(b, r); using (var n = new Pen(Theme.Border)) e.Graphics.DrawRectangle(n, r);
+            int s = Math.Min(14, r.Height - 4); using (var f = new Font("Segoe UI", 6.5f, FontStyle.Bold)) for (int i = 0; i < 3; i++) LedPlan.Dot(e.Graphics, new Rectangle(r.X + 6 + i * (s + 5), r.Y + (r.Height - s) / 2, s, s), on ? p.A[i] : "-", LedPlan.Names[i], f);
+            int x = r.X + 12 + 3 * (s + 5); TextRenderer.DrawText(e.Graphics, p.Short, grid.Font, new Rectangle(x, r.Y, r.Right - x - 2, r.Height), !on || p.Empty ? Theme.Dim : cfg.Of(id).Led != "" ? Theme.Accent : Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding); e.Handled = true;
+        }
         void Changed(int row, int col)
         {
             var g = grid.Rows[row]; string id = g.Tag as string; if (id == null) return; string v = Convert.ToString(g.Cells[col].Value);
             if (col == 0) cfg.Turn(id, (bool)g.Cells[0].Value);
             else if (col == 2) cfg.Edit(id).Tone = v == Orig ? "" : v != None ? v : Alerts.Toned(id) ? "-" : "";
             else if (col == 3) cfg.Edit(id).Mute = !(bool)g.Cells[3].Value;
-            else if (col == 5) { int i = Array.IndexOf(Alerts.Leds, v); string p = i > 0 ? Alerts.Leds[i - 1] : "nic"; cfg.Edit(id).Led = p == Alerts.DefLed(id) ? "" : p; }
-            else if (col == 6) { int i = Array.IndexOf(Alerts.Paces, v); string p = i > 0 ? Alerts.Paces[i - 1] : "norm"; cfg.Edit(id).Pace = p == Alerts.DefPace(id) ? "" : p; }
             else return;
-            save(); Paint1(g); grid.InvalidateRow(row); if (col == 2 || col >= 5) test(id);
+            save(); Paint1(g); grid.InvalidateRow(row); if (col == 2) test(id);
         }
         void All(bool on) { foreach (var x in Alerts.All) cfg.Turn(x.Id, on); save(); Fill(); }
         void AddOwn()

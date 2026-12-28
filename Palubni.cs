@@ -107,10 +107,6 @@ namespace Mektos
 
         // Stity na nule: od hlaseni, dokud se nezacnou nabijet. Trup: 0 v poradku, 1 pod 50 %, 2 pod 25 %.
         bool shieldLatch; public bool ShieldsDown { get; private set; } public int HullLevel { get; private set; } DateTime hullAgain = DateTime.MinValue;
-        // vsechny tri stridave oranzove a cervene
-        public static byte ShieldLight(DateTime now) { return (byte)(Phase(now, 250) ? 63 : 56); }
-        // jen L: oranzove, v kritickem stavu cervene a rychleji; ostatni zustavaji
-        public static byte HullLight(byte led, int level, DateTime now) { return level == 0 ? led : (byte)(led & ~18 | (!Phase(now, level == 2 ? 200 : 400) ? 0 : level == 2 ? 16 : 18)); }
         static bool Phase(DateTime now, int ms) { return now.Ticks / (TimeSpan.TicksPerMillisecond * ms) % 2 == 0; }
         void HullSay() { if (HullLevel == 2) Do("hull25", "Trup v kritickém stavu"); else Do("hull50", "Poškozený trup"); }
 

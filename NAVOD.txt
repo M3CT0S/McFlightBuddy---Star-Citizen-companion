@@ -140,10 +140,15 @@ Pod tím je tabulka všech upozornění. U každého nastavíš:
   Hlásit      vypnuté nehlásí, nepíská ani nebliká
   Zvuk        původní, žádný, jeden z 18 varovačů skutečných letadel, nebo vlastní WAV
   Hlas        jestli k tomu hlasatel něco řekne
-  Kontrolky   které a jakou barvou, stejně blikají i kontrolky v overlayi
-  Blikání     podle zvuku (rytmus se vyčte přímo z něj, souvislý tón svítí stále),
-              pomalu, normálně, rychle, nebo svítí stále
-Po každé změně se upozornění hned přehraje, znovu ho pustíš šipkou vpravo. Změněné
+  Kontrolky   kliknutím otevřeš okénko a nastavíš L, N a R každou zvlášť:
+                Barva            "Neměnit" ji nechá ukazovat to, co ukazuje teď
+                Mezi bliknutími  zhasnutá, nebo jiná barva
+                Blikání          podle zvuku nebo opačně než zvuk (rytmus se vyčte přímo
+                                 z něj, souvislý tón svítí stále), pomalu, normálně, na
+                                 střídačku, rychle, postupně L, N, R, nebo svítí stále
+                Jas              ovlivňuje pouze Flight Panel, ne kontrolky na obrazovce
+              Dokud je okénko otevřené, panel nastavení rovnou ukazuje.
+Po změně zvuku se upozornění hned přehraje, znovu ho pustíš šipkou vpravo. Změněné
 hodnoty jsou modré. Nic se při tom neposílá do hry.
 Vlastní zvuk přidáš tlačítkem, nebo ho dej do složky alarmy vedle programu. Musí to být WAV,
 hlasitost se srovná sama. Letící raketa hraje dokola, u ostatních zazní nejvýš 2,5 s.

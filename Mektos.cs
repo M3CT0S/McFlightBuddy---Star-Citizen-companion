@@ -17,7 +17,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("MEKTOS")]
 [assembly: System.Reflection.AssemblyProduct("MEKTOS")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.10.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.11.0.0")]
 [assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
 
 namespace Mektos
@@ -196,8 +196,10 @@ TAXI_OFF=v_salvage_focus_fracture
         static readonly AlertSet plain = new AlertSet();
         public AlertSet Of(string id) { AlertSet a; lock (Alert) return Alert.TryGetValue(id, out a) ? a : plain; }
         public AlertSet Edit(string id) { AlertSet a; lock (Alert) if (!Alert.TryGetValue(id, out a)) Alert[id] = a = new AlertSet(); return a; }
-        public string LedOf(string id) { var a = Of(id); return a.Led == "" ? Alerts.DefLed(id) : a.Led; }
-        public string PaceOf(string id) { var a = Of(id); string p = a.Pace == "" ? Alerts.DefPace(id) : a.Pace; return p == "zvuk" && (!Sound || Volume == 0) ? "norm" : p; }
+        public LedPlan Lamps(string id) { var a = Of(id); return (a.Led == "" ? null : LedPlan.Get(a.Led)) ?? Alerts.Default(id); }
+        // je co slyset? jinak kontrolky nemaji podle ceho blikat
+        public bool Audible(string id) { var a = Of(id); string s; return Sound && Volume > 0 && ((a.Tone == "" ? Alerts.Toned(id) : a.Tone != "-") || Voice && !a.Mute && Say.TryGetValue(id, out s) && s != ""); }
+        public bool BySound(string id) { return Audible(id) && Lamps(id).BySound; }
         // jedna funkce muze mit vic hlaseni (vzlet a dosednuti), vypnout jde kazde zvlast
         public void Turn(string id, bool on)
         {
@@ -231,7 +233,7 @@ TAXI_OFF=v_salvage_focus_fracture
             if (GameDir != "") sb.AppendLine("gamedir=" + GameDir);
             if (WebKey != "") sb.AppendLine("webkey=" + WebKey);
             foreach (var kv in Opt) sb.AppendLine("opt." + kv.Key + "=" + kv.Value);
-            lock (Alert) foreach (var kv in Alert) if (!kv.Value.Plain) sb.AppendLine("alert." + kv.Key + "=" + kv.Value.Off + "|" + kv.Value.Mute + "|" + kv.Value.Led + "|" + kv.Value.Pace + "|" + kv.Value.Tone);
+            lock (Alert) foreach (var kv in Alert) if (!kv.Value.Plain) sb.AppendLine("alert." + kv.Key + "=" + kv.Value.Off + "|" + kv.Value.Mute + "|" + kv.Value.Led + "||" + kv.Value.Tone);
             foreach (var kv in Say) sb.AppendLine("say." + kv.Key + "=" + kv.Value);
             if (Pass != "") sb.AppendLine("pass=" + Convert.ToBase64String(ProtectedData.Protect(Encoding.ASCII.GetBytes(Pass), null, DataProtectionScope.CurrentUser)));
             sb.AppendLine("onlyInGame=" + OnlyInGame);
@@ -271,8 +273,8 @@ TAXI_OFF=v_salvage_focus_fracture
                 else if (k == "opt.callouts" && v == "False") foreach (var id in new[] { "shields", "hull", "toolow", "pullup", "gearup", "landing", "qready", "arrive", "qdone", "h2", "qfuel", "armin", "crime", "objective" }) s.Opt[id] = false;
                 else if (k == "opt.crew" && v == "False") foreach (var id in new[] { "food", "water", "oxygen", "temp" }) s.Opt[id] = false;
                 // do verze 1.9 mely kontrolky spolecne vypinace
-                else if ((k == "opt.shieldled" || k == "opt.hullled" || k == "opt.lockled" || k == "opt.warnled") && v == "False") { foreach (var x in Alerts.All) if (k == "opt.shieldled" ? x.Id == "shields" : k == "opt.hullled" ? x.Id == "hull50" || x.Id == "hull25" : k == "opt.lockled" ? x.Id == "lock" : Alerts.DefLed(x.Id) == "n-or") s.Edit(x.Id).Led = "nic"; }
-                else if (k.StartsWith("alert.")) { var q = v.Split(new[] { '|' }, 5); if (q.Length == 5) { var a = s.Edit(k.Substring(6)); a.Off = q[0] == "True"; a.Mute = q[1] == "True"; a.Led = Array.IndexOf(Alerts.Leds, q[2]) % 2 == 0 ? q[2] : ""; a.Pace = Array.IndexOf(Alerts.Paces, q[3]) % 2 == 0 ? q[3] : ""; a.Tone = q[4]; } }
+                else if ((k == "opt.shieldled" || k == "opt.hullled" || k == "opt.lockled" || k == "opt.warnled") && v == "False") { foreach (var x in Alerts.All) if (k == "opt.shieldled" ? x.Id == "shields" : k == "opt.hullled" ? x.Id == "hull50" || x.Id == "hull25" : k == "opt.lockled" ? x.Id == "lock" : Alerts.DefLed(x.Id) == "n-or") s.Edit(x.Id).Led = LedPlan.Preset("nic", "norm").ToString(); }
+                else if (k.StartsWith("alert.")) { var q = v.Split(new[] { '|' }, 5); if (q.Length == 5) { var a = s.Edit(k.Substring(6)); a.Off = q[0] == "True"; a.Mute = q[1] == "True"; a.Led = LedPlan.Read(q[2]) != null ? q[2] : q[2] + q[3] == "" ? "" : LedPlan.Read(LedPlan.Preset(Array.IndexOf(Alerts.Leds, q[2]) % 2 == 0 ? q[2] : Alerts.DefLed(k.Substring(6)), Array.IndexOf(LedPlan.Paces, q[3]) % 2 == 0 ? q[3] : Alerts.DefPace(k.Substring(6))).ToString()).ToString(); /* 1.10 mela jednu predvolbu pro vsechny tri */ a.Tone = q[4]; } }
                 else if (k == "tonevol" && int.TryParse(v, out n)) s.ToneVol = Math.Max(0, Math.Min(100, n)); else if (k == "voicevol" && int.TryParse(v, out n)) s.VoiceVol = Math.Max(0, Math.Min(100, n));
                 else if (k.StartsWith("opt.") && s.Opt.ContainsKey(k.Substring(4)) && bool.TryParse(v, out b)) s.Opt[k.Substring(4)] = b;
                 else if (k == "voice" && bool.TryParse(v, out b)) s.Voice = b;
@@ -1078,11 +1080,16 @@ TAXI_OFF=v_salvage_focus_fracture
         public static int Decode(byte[] b) { return b[1] | (b[2] << 8) | ((b[3] & 0x0F) << 16); }
 
         // bity: 1,2,4 = zelena N,L,R; 8,16,32 = cervena N,L,R
-        public void Leds(byte bits)
+        public void Leds(byte bits, int jas = 0)
         {
-            wanted = bits;
-            if (Level == 0 || Level == 3 || bits == 0) Send((byte)(Level == 3 ? 0 : bits));
+            wanted = bits | jas << 8; int a, b, c; Split(wanted, Level, out a, out b, out c); if (b == 0 && c == 0) Send((byte)a);
             wake.Set();
+        }
+        // rozdeli kontrolky na plne, tlumene a nejslabsi; jas 0 = podle spolecneho nastaveni
+        public static void Split(int w, int level, out int full, out int dim, out int weak)
+        {
+            full = dim = weak = 0; if (level == 3) return;
+            for (int i = 0; i < 3; i++) { int m = w & 9 << i, j = w >> 8 + i * 2 & 3, lv = j == 0 ? level : j - 1; if (lv == 0) full |= m; else if (lv == 1) dim |= m; else weak |= m; }
         }
         bool Send(byte bits)
         {
@@ -1096,25 +1103,25 @@ TAXI_OFF=v_salvage_focus_fracture
         }
 
         // Panel umi kontrolky jen zapnout a vypnout. Nizsi jas = velmi rychle blikani.
-        public volatile int Level; volatile byte wanted; public event Action<string> Note;
+        public volatile int Level; volatile int wanted; public event Action<string> Note;
         readonly AutoResetEvent wake = new AutoResetEvent(false);
         void Dim()
         {
             while (true)
             {
                 wake.WaitOne();
-                if (Level != 1 && Level != 2 || wanted == 0) continue;
+                int full, dim, weak; Split(wanted, Level, out full, out dim, out weak); if (dim == 0 && weak == 0) continue;
                 Native.timeBeginPeriod(1);
                 try
                 {
                     var sw = Stopwatch.StartNew(); int n = 0;
-                    while ((Level == 1 || Level == 2) && wanted != 0)
+                    while (true)
                     {
-                        byte w = wanted; bool ok = Send(w);
-                        if (Level == 1) Thread.Sleep(1);
-                        ok &= Send(0);
+                        Split(wanted, Level, out full, out dim, out weak); if (dim == 0 && weak == 0) break;
+                        bool ok = Send((byte)(full | dim | weak)); if (dim != 0) { if (weak != 0) ok &= Send((byte)(full | dim)); Thread.Sleep(1); }
+                        ok &= Send((byte)full);
                         if (!ok) { Thread.Sleep(300); sw.Restart(); n = 0; continue; }
-                        Thread.Sleep(Level == 1 ? 2 : 4);
+                        Thread.Sleep(dim != 0 ? 2 : 4);
                         if (++n == 400)
                         {
                             double ms = sw.Elapsed.TotalMilliseconds / n; sw.Restart(); n = 0;
@@ -1123,7 +1130,7 @@ TAXI_OFF=v_salvage_focus_fracture
                     }
                 }
                 finally { Native.timeEndPeriod(1); }
-                Send((byte)(Level == 0 ? wanted : 0));
+                int last; do { last = wanted; Split(last, Level, out full, out dim, out weak); Send((byte)full); } while (last != wanted);
             }
         }
         bool noted;
@@ -1736,7 +1743,7 @@ TAXI_OFF=v_salvage_focus_fracture
                 });
             };
             panel.StateChanged += delegate(int s) { if (swWas >= 0 && s != swWas && cfg.Sound && cfg.Opt["cockpit"]) Sound.Click(); swWas = s; engine.State(s); Ui(delegate { ShowState(s); }); };
-            gearTimer.Interval = 100; fast.Interval = 15; fast.Tick += delegate { UpdateGear(); if (Sound.Sounding == "" && (DateTime.UtcNow - fxAt).TotalMilliseconds >= fxMs && !guard.Warned) fast.Stop(); };
+            gearTimer.Interval = 100; fast.Interval = 15; fast.Tick += delegate { UpdateGear(); if (see == null && Sound.Sounding == "" && (DateTime.UtcNow - fxAt).TotalMilliseconds >= fxMs && !guard.Warned) fast.Stop(); };
             gearTimer.Tick += delegate { UpdateMissile(); UpdateGear(); if (++tick % 10 == 0) { CheckLayout(); ShowBoard(); } };
             Load += delegate { ready = true; ApplyMode(); tele.Start(); panel.Start(); Joys.Watch(); if (Path.DirectorySeparatorChar == '\\') talk.Start(); gearTimer.Start(); if (cfg.Opt["web"]) SetWeb(true); if (cfg.Opt["update"]) LookForUpdate(); };
             FormClosing += delegate { SaveCfg(); engine.ReleaseHeld(); engine.Flush(); gearTimer.Stop(); fast.Stop(); av.Web.Stop(); talk.On = false; Ducker.Finish(); Sound.Stop(); tele.Configure(null); panel.Leds(0); };
@@ -1943,7 +1950,7 @@ TAXI_OFF=v_salvage_focus_fracture
             rbKey.Text = "Klávesnice (záloha)"; rbKey.SetBounds(400, 8, 150, 24); rbKey.Checked = cfg.Mode == OutMode.Keyboard;
             rbJoy.Text = "Přímé spojení se hrou"; rbJoy.SetBounds(12, 8, 170, 24); rbJoy.Checked = cfg.Mode == OutMode.Game;
             btPass.Text = "Vložit heslo ze hry"; btPass.SetBounds(190, 6, 160, 28);
-            cbSound.Checked = cfg.Sound; soundPage = new SoundPage(cfg, cbSound, SaveCfg, delegate { Voice.Prepare(cfg.Say, cfg.VoiceName, cfg.Opt["shipfx"], cfg.Opt["headset"]); }, TestAlert, delegate { using (voiceForm = new VoiceForm(cfg, cmds, talk, SaveCfg, GameClient)) voiceForm.ShowDialog(this); voiceForm = null; });
+            cbSound.Checked = cfg.Sound; soundPage = new SoundPage(cfg, cbSound, SaveCfg, delegate { Voice.Prepare(cfg.Say, cfg.VoiceName, cfg.Opt["shipfx"], cfg.Opt["headset"]); }, TestAlert, SeeLeds, delegate { using (voiceForm = new VoiceForm(cfg, cmds, talk, SaveCfg, GameClient)) voiceForm.ShowDialog(this); voiceForm = null; });
             cbGame.Text = "Klávesy posílat jen do Star Citizenu"; cbGame.SetBounds(560, 8, 280, 24); cbGame.Checked = cfg.OnlyInGame;
             btPause.Text = "Pozastavit"; btPause.SetBounds(12, 40, 110, 28);
             var btTest = new Button { Text = "Vyzkoušet řádek za 3 s" }; btTest.SetBounds(446, 5, 160, 28);
@@ -2195,7 +2202,7 @@ TAXI_OFF=v_salvage_focus_fracture
             radar.Tick(se, on ? tele.State("engines") : null, on && tele.State("jump") == true, DateTime.UtcNow);
         }
 
-        readonly System.Windows.Forms.Timer fast = new System.Windows.Forms.Timer(); DateTime fxAt = DateTime.MinValue, demoAt; string fx = "", fxPace = "norm"; int fxMs; string demo = ""; readonly ComboBox cbDemo = new ComboBox();
+        readonly System.Windows.Forms.Timer fast = new System.Windows.Forms.Timer(); DateTime fxAt = DateTime.MinValue, demoAt; string fx = ""; int fxMs, jas; string seeId = ""; LedPlan see; /* okenko s nastavenim kontrolek je otevrene */ string demo = ""; readonly ComboBox cbDemo = new ComboBox();
         FeaturesForm features; // zustava otevrene vedle hlavniho okna
         void ShowFeatures()
         {
@@ -2205,8 +2212,8 @@ TAXI_OFF=v_salvage_focus_fracture
         // kontrolky k upozorneni podle toho, co je vybrane v karte Zvuk
         void Flash(string id, bool demo = false)
         {
-            string p = cfg.LedOf(id); if (p == "nic") return; if (cfg.PaceOf(id) == "zvuk") return; // rozsviti se samo, az zvuk zazni
-            fx = p; fxPace = cfg.PaceOf(id); fxAt = DateTime.UtcNow; fxMs = demo && Alerts.Lasting(id) ? 3000 : fxPace == "pomalu" ? 2000 : 1200; fast.Start();
+            if (cfg.Lamps(id).Empty || cfg.BySound(id)) return; // rozsviti se samo, az zvuk zazni
+            fx = id; fxAt = DateTime.UtcNow; fxMs = demo && Alerts.Lasting(id) ? 3000 : cfg.Lamps(id).Slow ? 2000 : 1200; fast.Start();
         }
         System.Windows.Forms.Timer testEnd;
         void TestAlert(string id)
@@ -2216,8 +2223,9 @@ TAXI_OFF=v_salvage_focus_fracture
             else if (id == "missile") { Sound.Missile(); var t = testEnd = new System.Windows.Forms.Timer { Interval = 3000 }; t.Tick += delegate { t.Dispose(); if (testEnd == t) testEnd = null; if (!missile.Inbound) Sound.Stop(); }; t.Start(); }
             else Sound.Test(id);
         }
-        // barva z karty Zvuk a k ni rytmus: bud podle zvuku, nebo pravidelny
-        byte Glow(string id, byte under) { string p = cfg.PaceOf(id); bool? b = p == "zvuk" ? Sound.Beat(id) : null; return Alerts.Light(cfg.LedOf(id), under, Ms, p, b); }
+        // plan z karty Zvuk; bez zvuku se misto jeho rytmu blika normalne
+        byte Glow(string id, byte under, double ms) { return cfg.Lamps(id).Light(under, ref jas, ms, cfg.Audible(id) ? Sound.Beat(id) : null); }
+        void SeeLeds(string id, LedPlan p) { seeId = id; see = p; fast.Start(); }
         static double Ms { get { return DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerMillisecond; } }
         void StartDemo()
         {
@@ -2229,23 +2237,24 @@ TAXI_OFF=v_salvage_focus_fracture
             byte led;
             if (cfg.Mode == OutMode.Game && !engine.Paused) led = guard.Tick(tele.Gear, DateTime.UtcNow);
             else led = (byte)(guard.Lever == true ? 7 : 0); // bez spojeni se hrou kontrolky ukazuji jen polohu paky
-            string lg = cfg.LedOf("gear"); if (guard.Warned && (lg != "v-or" || cfg.PaceOf("gear") != "zvuk" || cfg.Of("gear").Tone != "")) led = Glow("gear", (byte)(tele.Gear == GearState.Deployed ? 7 : 0));
+            jas = 0; if (guard.Warned) led = Glow("gear", (byte)(tele.Gear == GearState.Deployed ? 7 : 0), Ms);
             byte? jump = led == 0 && !guard.Warned && !engine.Paused ? av.Leds(DateTime.UtcNow) : null; if (jump != null) led = jump.Value;
             // v boji prednost pred skokem; s vysunutym podvozkem ukazuji kontrolky dal podvozek
             bool up = cfg.Mode == OutMode.Game && !engine.Paused && !guard.Warned && tele.Gear != GearState.Deployed && tele.Gear != GearState.Deploying && tele.Gear != GearState.Retracting;
-            string hid = av.Voice.HullLevel == 2 ? "hull25" : "hull50", lh = cfg.LedOf(hid); if (up && av.Voice.HullLevel > 0 && jump == null && cfg.On(hid)) led = lh == Alerts.DefLed(hid) && cfg.Of(hid).Pace == "" ? Callouts.HullLight(led, av.Voice.HullLevel, DateTime.UtcNow) : Glow(hid, led);
-            string ls = cfg.LedOf("shields"); bool bare = up && av.Voice.ShieldsDown && cfg.On("shields") && ls != "nic"; if (bare) led = Glow("shields", led);
+            string hid = av.Voice.HullLevel == 2 ? "hull25" : "hull50"; if (up && av.Voice.HullLevel > 0 && jump == null && cfg.On(hid)) led = Glow(hid, led, Ms);
+            bool bare = up && av.Voice.ShieldsDown && cfg.On("shields") && !cfg.Lamps("shields").Empty; if (bare) led = Glow("shields", led, Ms);
             if (demo != "")
             {
                 byte? d = LedDemo.Get(demo, (DateTime.UtcNow - demoAt).TotalSeconds, DateTime.UtcNow);
                 if (d == null || guard.Warned) cbDemo.SelectedIndex = 0; else led = d.Value; // skutecne varovani ma prednost
             }
-            double fm = (DateTime.UtcNow - fxAt).TotalMilliseconds; if (fm >= 0 && fm < fxMs && !guard.Warned && !bare) led = Alerts.Light(fx, led, fm, fxPace, null);
-            string snd = Sound.Sounding; if (snd != "" && snd != "missile" && !guard.Warned && !bare && cfg.PaceOf(snd) == "zvuk") led = Glow(snd, led);
-            if (missile.Inbound && cfg.On("missile")) led = Glow("missile", led); else if (snd == "missile" && cfg.PaceOf(snd) == "zvuk") led = Glow(snd, led);
+            double fm = (DateTime.UtcNow - fxAt).TotalMilliseconds; if (fm >= 0 && fm < fxMs && !guard.Warned && !bare) led = Glow(fx, led, fm);
+            string snd = Sound.Sounding; if (snd != "" && snd != "missile" && !guard.Warned && !bare && cfg.BySound(snd)) led = Glow(snd, led, Ms);
+            if (missile.Inbound && cfg.On("missile")) led = Glow("missile", led, Ms); else if (see != null && !guard.Warned && !bare) { led = see.Light(tele.Gear == GearState.Deployed ? (byte)7 : (byte)0, ref jas, Ms, Sound.Beat(seeId)); }
+            else if (snd == "missile" && cfg.BySound(snd)) led = Glow(snd, led, Ms);
             leds.Bits = pic.Bits = cfg.Leds == 3 ? 0 : led;
-            ledHud = led; if (led == ledNow) return;
-            ledNow = led; panel.Leds(led);
+            ledHud = led; if ((led | jas << 8) == ledNow) return;
+            ledNow = led | jas << 8; panel.Leds(led, jas);
         }
 
         static bool IsAdmin()
@@ -2483,7 +2492,7 @@ TAXI_OFF=v_salvage_focus_fracture
             string hg = ""; var hc = new Callouts(); double ht = 0; hc.Say += delegate(string id, string x) { hg += id + "@" + ht.ToString("0") + " "; };
             for (int i = 0; i < 400; i++) { ht = i * 0.2; hc.Tick(new Snap { Ship = true, Class = "A", Nav = 1, Gear = GearState.Retracted, Hull = i < 50 ? 1 : i < 200 ? 0.45 : i < 220 ? 0.2 : i < 350 ? 0.2 : 1 }, at(ht)); }
             Eq("trup: dvakrat a dost", "hull50@10 hull50@20 hull25@40 hull25@50 / 0", hg + "/ " + hc.HullLevel);
-            string hl = ""; for (int i = 0; i < 4; i++) hl += Callouts.ShieldLight(new DateTime(i * 2500000L)) + "," + Callouts.HullLight(0, 1, new DateTime(i * 4000000L)) + "," + Callouts.HullLight(5, 2, new DateTime(i * 2000000L)) + " "; Eq("kontrolky: stity a trup", "63,18,21 56,0,5 63,18,21 56,0,5", hl.Trim());
+            
             var hw = new short[44100]; for (int i = 0; i < 44100; i++) hw[i] = (short)(9000 * Math.Sin(i * 0.02) + 9000 * Math.Sin(i * 0.25)); var hh = VoicePack.Headset(hw); double lo = 0, hi = 0; for (int i = 20000; i < 40000; i++) { lo += hh[i] * Math.Sin(i * 0.02); hi += hh[i] * Math.Sin(i * 0.25); } int hp = 0; foreach (short q in hh) hp = Math.Max(hp, Math.Abs((int)q)); Eq("sluchatka: basy pryc", "True True", (hp > 20000 && hp < 28000) + " " + (Math.Abs(lo) * 5 < Math.Abs(hi) || Math.Abs(lo) < 2e7));
             string got = ""; var c = new Callouts(); c.Say += delegate(string id, string x) { got += id + " "; }; Func<string> take = delegate { string r = got.Trim(); got = ""; return r; };
             Func<Snap> ship = delegate { return new Snap { Ship = true, Actor = true, Class = "A", Place = "Bloom", Nav = 2, ShieldGen = true, Shield = 1, Hull = 1, QFuel = 1, H2 = 1, Radar = 500, Gear = GearState.Retracted, Hunger = 1, Thirst = 1 }; };
@@ -2557,11 +2566,15 @@ TAXI_OFF=v_salvage_focus_fracture
             var tn1 = ToneBank.Names(); Eq("zvuky: vestavene", "18 True", tn1.Count + " " + tn1.TrueForAll(x => ToneBank.Get(x) != null && ToneBank.Get(x).Length > 9000)); Eq("zvuky: neznamy", "True", (ToneBank.Get("neni") == null).ToString());
             var tw = ToneBank.Parse(Sound.Wav(1000, 200)); int tp = 0; foreach (var q in tw) tp = Math.Max(tp, Math.Abs((int)q)); Eq("zvuky: cteni WAV", "8820 True", tw.Length + " " + (tp > 19800 && tp <= 20000)); string te = ""; try { ToneBank.Parse(new byte[60]); } catch (InvalidDataException ex) { te = ex.Message; } Eq("zvuky: spatny soubor", "není to soubor WAV", te);
             var lp = Sound.Build(tw, new short[30000], true); Eq("zvuky: smycka v celych kusech", "0 True", lp.Count % 8820 + " " + (lp.Count >= 44100 * 2.6)); Eq("zvuky: jednou", "True", (Sound.Build(new short[44100 * 9], null, false).Count < 44100 * 2.6).ToString());
-            var ca = new Settings(); ca.Edit("missile").Tone = "F-16 Viper - 2 odpálená raketa"; ca.Edit("lock").Led = "beh"; ca.Edit("missile").Pace = "zvuk"; ca.Edit("gear").Pace = "rychle"; ca.Edit("radar").Mute = true; ca.Turn("liftoff", false); ca.ToneVol = 70; string cfa = Path.Combine(Path.GetTempPath(), "mektos-alert.ini"); ca.Save(cfa); File.AppendAllText(cfa, "opt.warnled=False\n"); var cc = Settings.Load(cfa); File.Delete(cfa);
-            Eq("upozorneni: ulozeni", "F-16 Viper - 2 odpálená raketa beh zvuk rychle True False True 70 nic str", cc.Of("missile").Tone + " " + cc.LedOf("lock") + " " + cc.PaceOf("missile") + " " + cc.PaceOf("gear") + " " + cc.Of("radar").Mute + " " + cc.On("liftoff") + " " + cc.On("touchdown") + " " + cc.ToneVol + " " + cc.LedOf("water") + " " + cc.LedOf("shields"));
+            var ca = new Settings(); ca.Edit("missile").Tone = "F-16 Viper - 2 odpálená raketa"; ca.Edit("lock").Led = "cr,0,postup,0;or,ze,zvuk2,3;-,0,norm,0"; ca.Edit("radar").Mute = true; ca.Turn("liftoff", false); ca.ToneVol = 70; string cfa = Path.Combine(Path.GetTempPath(), "mektos-alert.ini"); ca.Save(cfa); File.AppendAllText(cfa, "opt.warnled=False\n"); var cc = Settings.Load(cfa); File.Delete(cfa);
+            Eq("upozorneni: ulozeni", "F-16 Viper - 2 odpálená raketa|cr,0,postup,0;or,ze,zvuk2,3;-,0,norm,0|True False True 70 True|or,cr,norm,0;or,cr,norm,0;or,cr,norm,0", cc.Of("missile").Tone + "|" + cc.Lamps("lock") + "|" + cc.Of("radar").Mute + " " + cc.On("liftoff") + " " + cc.On("touchdown") + " " + cc.ToneVol + " " + cc.Lamps("water").Empty + "|" + cc.Lamps("shields"));
+            File.WriteAllText(cfa, "alert.lock=False|False|v-ze|rychle|\nalert.gear=False|False||pomalu|\nalert.radar=False|True|||\nalert.food=False|False|x;y;z||\n"); var co1 = Settings.Load(cfa); File.Delete(cfa); Eq("upozorneni: nastaveni z 1.10", "ze,0,rychle,0;ze,0,rychle,0;ze,0,rychle,0 or,0,pomalu,0;or,0,pomalu,0;or,0,pomalu,0 -,0,norm,0;or,0,norm,0;-,0,norm,0 True", co1.Lamps("lock") + " " + co1.Lamps("gear") + " " + co1.Lamps("radar") + " " + (co1.Lamps("food").ToString() == Alerts.Default("food").ToString()));
             cc.Opt["landing"] = false; cc.Turn("liftoff", true); Eq("upozorneni: zapnout jen jedno", "True False", cc.On("liftoff") + " " + cc.On("touchdown")); foreach (var x in Alerts.All) cc.Turn(x.Id, false); Eq("upozorneni: vypnout vse", "False False", cc.On("missile") + " " + cc.On("ck.ok"));
-            Func<string, byte, double, string, bool?, string> li = delegate(string l1, byte l2, double l3, string l4, bool? l5) { return Alerts.Light(l1, l2, l3, l4, l5) + " "; };
-            Eq("kontrolky: vzory", "15 6 16 8 32 63 56 63 0 63 0 ", li("n-or", 6, 0, "norm", null) + li("n-or", 6, 200, "norm", null) + li("beh", 0, 0, "norm", null) + li("beh", 0, 200, "norm", null) + li("beh", 0, 400, "norm", null) + li("str", 0, 0, "norm", null) + li("str", 0, 200, "norm", null) + li("v-or", 0, 200, "stale", null) + li("v-or", 0, 100, "rychle", null) + li("v-or", 0, 200, "zvuk", true) + li("v-or", 0, 0, "zvuk", false));
+            Func<string, byte, double, bool?, string> li = delegate(string l1, byte l2, double l3, bool? l4) { int l5 = 0; return LedPlan.Read(l1).Light(l2, ref l5, l3, l4) + "/" + l5 + " "; };
+            string l6 = "cr,0,norm,0;or,cr,stale,0;ze,0,opacne,0", l7 = "-,0,norm,0;or,cr,zvuk,3;-,0,norm,0", l8 = l7.Replace("zvuk", "zvuk2"), l9 = "cr,0,postup,1;cr,0,postup,1;cr,0,postup,1";
+            Eq("kontrolky: kazda jinak", "25/0 13/0 ", li(l6, 0, 0, null) + li(l6, 0, 200, null)); Eq("kontrolky: podle zvuku a opacne", "15/3 14/3 14/3 15/3 ", li(l7, 6, 0, true) + li(l7, 6, 0, false) + li(l8, 6, 0, true) + li(l8, 6, 0, false));
+            Eq("kontrolky: postupne, zhasnout", "16/21 8/21 32/21 5/0 ", li(l9, 0, 0, null) + li(l9, 0, 200, null) + li(l9, 0, 400, null) + li("0,0,norm,0;-,0,norm,0;-,0,norm,0", 7, 0, null));
+            Func<int, int, string> sj = delegate(int m1, int m2) { int a1, a2, a3; Panel.Split(m1, m2, out a1, out a2, out a3); return a1 + "/" + a2 + "/" + a3 + " "; }; Eq("kontrolky: jas kazde zvlast", "45/0/18 0/45/18 0/0/0 63/0/0 ", sj(63 | 12 << 8, 0) + sj(63 | 12 << 8, 1) + sj(63 | 12 << 8, 3) + sj(63 | 21 << 8, 2));
             Func<string, string> bt = delegate(string nm) { var q = Sound.Rhythm(ToneBank.Get(nm)); int ch = 0, lit = 0; for (int i = 0; i < q.Length; i++) { if (q[i]) lit++; if (i > 0 && q[i] && !q[i - 1]) ch++; } return ch + "/" + lit * 100 / q.Length; };
             foreach (var nm in tn1) Console.WriteLine("OK rytmus " + nm + ": " + bt(nm));
             var gt = Sound.Rhythm(Sound.Tones(0, 60, 1000, 170, 0, 80, 1000, 170, 0, 80, 1000, 170, 0, 120)); int gu = 0; for (int i = 1; i < gt.Length; i++) if (gt[i] && !gt[i - 1]) gu++; Eq("rytmus: tri pipnuti", "3", gu.ToString()); Eq("rytmus: souvisly ton sviti porad", "True", Array.TrueForAll(Sound.Rhythm(Sound.Tones(800, 1000)), x => x).ToString());
