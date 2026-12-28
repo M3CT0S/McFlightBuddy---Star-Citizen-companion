@@ -17,7 +17,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("MEKTOS")]
 [assembly: System.Reflection.AssemblyProduct("MEKTOS")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.6.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.6.1.0")]
 [assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
 
 namespace Mektos
@@ -2049,7 +2049,7 @@ var mn = new ContextMenuStrip();
         }
         void CheckLayout()
         {
-            bool local = File.Exists(NewExe); btUpdate.Visible = local || fresh != null;
+            bool local = File.Exists(NewExe) && !string.Equals(Path.GetFullPath(NewExe), Path.GetFullPath(Application.ExecutablePath), StringComparison.OrdinalIgnoreCase), show = local || fresh != null; btUpdate.Visible = show; lbJoy.Width = show ? 120 : 336;
             if (btUpdate.Enabled) btUpdate.Text = local || fresh == null ? "Nová verze – restartovat program" : "Stáhnout verzi " + fresh.Version;
             if (grid.IsCurrentCellInEditMode && grid.CurrentCell is DataGridViewComboBoxCell && grid.IsCurrentCellDirty) return;
             if (!File.Exists(Plan.FilePath) || File.GetLastWriteTimeUtc(Plan.FilePath) == layoutTime) return;
@@ -2230,9 +2230,26 @@ var mn = new ContextMenuStrip();
             try { Directory.Move(was, now); return now; } catch (IOException) { return was; } catch (UnauthorizedAccessException) { return was; }
         }
         // Program se driv jmenoval PanelBridge a McFlightBuddy: jednou prejmenuje sam sebe a spusti se pod novym jmenem.
+        // Kdyz nekdo spusti rovnou stazenou MEKTOS.new.exe, dokonci se aktualizace sama: stara verze se odlozi a nova dostane jeji jmeno.
+        public static bool Install(string me, string name)
+        {
+            string old = name + ".old";
+            try
+            {
+                bool had = File.Exists(name); if (had) { if (File.Exists(old)) File.Delete(old); File.Move(name, old); }
+                try { File.Move(me, name); } catch { if (had) File.Move(old, name); throw; }
+                return true;
+            }
+            catch (Exception ex) { Trace("aktualizace: " + ex.Message); return false; }
+        }
         static bool Renamed()
         {
             string me = Application.ExecutablePath, name = Path.Combine(Path.GetDirectoryName(me), "MEKTOS.exe"), file = Path.GetFileName(me).ToLowerInvariant();
+            if (file == "mektos.new.exe")
+            {
+                if (!Install(me, name)) return false;
+                try { Process.Start(new ProcessStartInfo(name) { UseShellExecute = true }); return true; } catch (Exception ex) { Trace("aktualizace: " + ex.Message); return false; }
+            }
             if (file != "panelbridge.exe" && file != "mcflightbuddy.exe") return false;
             try { if (File.Exists(name)) File.Delete(name); File.Move(me, name); } catch (Exception ex) { Trace("prejmenovani: " + ex.Message); return false; }
             try { File.Delete(me + ".old"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -2316,6 +2333,8 @@ var mn = new ContextMenuStrip();
         }
         static void SelfHome(Func<double, DateTime> at)
         {
+            string id = Path.Combine(Path.GetTempPath(), "mektos-inst"); Directory.CreateDirectory(id); string ne = Path.Combine(id, "MEKTOS.new.exe"), na = Path.Combine(id, "MEKTOS.exe"); File.WriteAllText(ne, "nova"); File.WriteAllText(na, "stara"); File.WriteAllText(na + ".old", "x");
+            Eq("aktualizace: spustena new.exe", "True nova stara False", Program.Install(ne, na) + " " + File.ReadAllText(na) + " " + File.ReadAllText(na + ".old") + " " + File.Exists(ne)); Directory.Delete(id, true);
             var h = new Hangar(); TimeSpan l; int n; Func<double, string> hs = delegate(double min) { bool o = h.Open(h.Anchor.AddMinutes(min), out l, out n); return (o ? "O" : "Z") + n + "/" + Math.Round(l.TotalMinutes); };
             Eq("hangar", "O5/65 O4/52 O0/3 Z0/119 Z1/90 Z4/5 O5/64 Z4/1", hs(0) + " " + hs(13) + " " + hs(62) + " " + hs(66) + " " + hs(95) + " " + hs(180) + " " + hs(186) + " " + hs(-1));
             Eq("hangar: soubor", "True False False 2026", h.Read("2026-12-30T10:00:00Z\n3900000\n7200000") + " " + h.Read("x\n1\n2") + " " + h.Read("2026-12-30T10:00:00Z\n5\n5") + " " + h.Anchor.Year); h.Mine = true; Eq("hangar: vlastni ma prednost", "False True", h.Read("2026-12-29T10:00:00Z\n3900000\n7200000") + " " + h.Read("2026-12-31T10:00:00Z\n3900000\n7200000"));
