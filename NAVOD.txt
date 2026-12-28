@@ -121,10 +121,18 @@ všechny terminály. Hledat jde podle zboží i terminálu, řadí se kliknutím
 Blueprinty: seznam ze Star Citizen Wiki, fajfka u těch, které máš. Získané se čtou
 z logů hry, takže starší, na které už log nezbyl, tam být nemusí.
 
-HLAVNÍ OKNO (záložka Nastavení a panel)
+KARTY
+Nahoře přepínáš karty. Tlačítkem s třemi tečkami vpravo vybereš, které jsou vidět.
+Domov a Nastavení zůstávají vždy. Karta Switch Panel se ukáže, když je panel připojený,
+nebo když si ji tam zapneš.
+
+LOĎ
+Letové vlastnosti lodi ze Star Citizen Wiki, srovnání se známými loděmi a tipy, jak s ní
+zacházet. Tipy počítá program z čísel pro základní výbavu. Hlavní z nich se na minutu
+ukážou i přes hru, když do lodi nasedneš.
+
+NASTAVENÍ
 Části okna sbalíš a rozbalíš kliknutím na jejich nadpis, program si to pamatuje.
-Část Switch Panel se ukáže, jen když je panel připojený, nebo přes
-"Zobrazit i bez panelu".
 
 VYBRAT HLÁŠENÍ
 Zaškrtávátky zapneš a vypneš každé hlášení zvlášť. Vypnuté nehlásí, nepíská
@@ -137,7 +145,7 @@ otevře tabulka na správném řádku a tam funkci změníš.
 
 OVERLAY (prvky přes hru)
 Hra musí běžet v okně bez okrajů (Borderless). Klikání okénkům nevadí, projde do hry.
-Nastavení a panel, Nástroje, Upravit overlay: prvky přetáhneš myší kamkoli na hlavním
+Nastavení, Nástroje, Upravit overlay: prvky přetáhneš myší kamkoli na hlavním
 monitoru, zaškrtnutím je zapneš a vypneš. Tažením za bok změníš šířku a obsah se přeskládá
 třeba na výšku. Tažením za roh, nahoře, dole nebo kolečkem změníš velikost.
 Klikni na prvek a vedle něj se ukáže nastavení jen pro něj: velikost, šířka, krytí, k čemu se
@@ -151,7 +159,8 @@ a výchozí stav. Šipky posouvají o 1 px, se Shiftem o 10. Esc nebo Hotovo ulo
   Dusíš se           červená helma, pípání a hlas každé 2 s, když nemáš helmu a nedá se
                      dýchat, nebo když ti tam ubývá kyslík.
   Zranění            kde, jak vážné, co to dělá a jaké lůžko to vyléčí. Čte se z logu hry.
-                     Zmizí po použití lůžka nebo po smrti.
+                     Zmizí po použití lůžka nebo po smrti. Procenta umí jen u stropu
+                     zdraví, ostatní postihy hra ani CIG v číslech neuvádí.
   Co je v cíli skoku služby, součástky a komodity podle UEX. U planet a měsíců prostředí;
                      čísla si program naměří sám, až tam vystoupíš.
   Sledovaný kontrakt název, úkol, postup a zbývající čas. K tomu reputace, předměty, počet

@@ -123,7 +123,7 @@ namespace Mektos
                 var f = x.Split(new[] { '\t' }); long t = 0; if (f[0] == "verze") continue; if (f[0] == "kon" && f.Length == 8) { long e; if (long.TryParse(f[1], out t) && long.TryParse(f[7], out e) && t >= 0 && e >= 0 && t < DateTime.MaxValue.Ticks && e < DateTime.MaxValue.Ticks) Deals.Add(new Deal { At = new DateTime(t, DateTimeKind.Utc), Id = f[2], Title = f[3], Def = f[4], Goal = f[5], State = f[6], End = new DateTime(e, DateTimeKind.Utc) }); continue; } if (f.Length > 1) long.TryParse(f[1], out t); if (t < 0 || t > DateTime.MaxValue.Ticks) continue; var at = new DateTime(t, DateTimeKind.Utc);
                 if (f[0] == "soubor" && f.Length == 2) { if (v2) done.Add(f[1]); } else if (f.Length < 3) { if (f[0] == "zavreno") Closed = at; }
                 else if (f[0] == "bp") Prints.Add(new Item { Name = f[2], At = at }); else if (f[0] == "raf") Refined.Add(new Item { Name = f[2], At = at });
-                else if (f[0] == "stanice") { Station = f[2]; StationAt = at; } else if (f[0] == "misto") { Place = f[2]; PlaceAt = at; }
+                else if (f[0] == "stanice") { Station = Loc.Full(f[2]); StationAt = at; } else if (f[0] == "misto") { Place = f[2]; PlaceAt = at; }
                 else if (f[0] == "konec" && f.Length == 4) { ExitAt = at; ExitKind = f[2]; ExitWhy = f[3]; }
             }
         }
@@ -165,7 +165,7 @@ namespace Mektos
                 string c = Between(l, "cause=", " "), why = Between(l, "reason=\"", "\"").Replace("Remote Disconnect - ", ""); inPu = false; Exit(t, c == "30028" ? "afk" : c == "30016" ? "sam" : "spojeni", c + " " + why); return;
             }
             if (l.IndexOf("<SystemQuit>", StringComparison.Ordinal) >= 0) { if (inPu) { inPu = false; Exit(t, "zavreno", Between(l, "reason=", ",")); } return; }
-            if (l.IndexOf("<RequestLocationInventory>", StringComparison.Ordinal) >= 0) { string p = Nice(Between(l, "inventory for Location[", "]")); if (p != "" && t >= StationAt) lock (this) { Station = p; StationAt = t; dirty = true; } return; }
+            if (l.IndexOf("<RequestLocationInventory>", StringComparison.Ordinal) >= 0) { string p = Loc.Full(Nice(Between(l, "inventory for Location[", "]"))); if (p != "" && t >= StationAt) lock (this) { Station = p; StationAt = t; dirty = true; } return; }
             // helma: na hlave = Armor_Helmet, jinak ji drzi ruka nebo opasek
             if (l.IndexOf("<AttachmentReceived>", StringComparison.Ordinal) >= 0)
             {
@@ -194,13 +194,13 @@ namespace Mektos
         public void See(Snap s, DateTime now)
         {
             if (!s.InGame || s.Place == "") return; var f = s.Place.Split(new[] { '›' }); string n = f[f.Length - 1].Trim();
-            lock (this) { if (s.Place != Place) dirty = true; Place = s.Place; PlaceAt = now; if (s.Armistice && n != "" && !body.IsMatch(n)) { if (n != Station) dirty = true; Station = n; StationAt = now; } }
+            lock (this) { if (s.Place != Place) dirty = true; Place = s.Place; PlaceAt = now; if (s.Armistice && n != "" && !body.IsMatch(n)) { n = Loc.From(s.Place); if (n != Station) dirty = true; Station = n; StationAt = now; } }
         }
         static readonly string[] names = { "RR_P2_L4", "Checkmate", "RR_P3_LEO", "Orbituary", "RR_P6_LEO", "Ruin Station", "RR_HUR_LEO", "Everus Harbor", "RR_CRU_LEO", "Seraphim Station", "RR_ARC_LEO", "Baijini Point", "RR_MIC_LEO", "Port Tressler", "Stanton4_NewBabbage", "New Babbage", "Stanton3_Area18", "Area18" };
         public static string Nice(string code)
         {
             if (code == "" || code.StartsWith("INVALID")) return ""; for (int i = 0; i < names.Length; i += 2) if (names[i] == code) return names[i + 1];
-            var m = Regex.Match(code, "^RR_JP_([A-Z][a-z]+)([A-Z][a-z]+)$"); if (m.Success) return m.Groups[2].Value + " Gateway (" + m.Groups[1].Value + ")";
+            var m = Regex.Match(code, "^RR_JP_([A-Z][a-z]+)([A-Z][a-z]+)$"); if (m.Success) return m.Groups[2].Value + " Gateway > " + m.Groups[1].Value;
             m = Regex.Match(code, "^RR_([A-Z0-9]+)_L([0-9])$"); if (m.Success) return m.Groups[1].Value + "-L" + m.Groups[2].Value;
             m = Regex.Match(code, "^(Stanton[0-9]?|Nyx|Pyro[0-9]?)_(.+)$"); return (m.Success ? m.Groups[2].Value : code).Replace('_', ' ');
         }
@@ -323,7 +323,7 @@ namespace Mektos
             var g = e.Graphics; g.Clear(Theme.Back); var now = DateTime.UtcNow; int x = A.X + 14, w = A.Width - 28, y = A.Y + 36; var s = av.Now;
             if (s.InGame)
             {
-                Box(g, A, "Právě ve hře"); T(g, s.Ship ? s.Name : "Pěšky", big, x, y, w, 26, Theme.Good, One); T(g, s.Place == "" ? "Místo hra neposlala" : s.Place, txt, x, y + 30, w, 20, Theme.Text, One);
+                Box(g, A, "Právě ve hře"); T(g, s.Ship ? s.Name : "Pěšky", big, x, y, w, 26, Theme.Good, One); T(g, s.Place == "" ? "Místo hra neposlala" : Loc.From(s.Place), txt, x, y + 30, w, 20, Theme.Text, One);
                 T(g, s.Contract == "" ? "Bez sledovaného úkolu" : s.Contract + (s.Objective == "" ? "" : "\n" + s.Objective), txt, x, y + 56, w, 40, Theme.Dim, Wrap); T(g, "Zůstatek " + s.Uec.ToString("N0") + " aUEC" + (double.IsNaN(av.Log.PerHour) ? "" : ", bilance " + av.Log.PerHour.ToString("N0") + " za hodinu"), txt, x, y + 104, w, 20, Theme.Text, One);
             }
             else lock (log)
@@ -332,7 +332,7 @@ namespace Mektos
                 if (log.ExitKind == "") T(g, log.Busy ? "Procházím starší záznamy hry, zbývá " + log.Left + "…" : "Zatím nemám žádný záznam. Doplní se po první hře se spuštěným programem.", txt, x, y, w, 60, Theme.Dim, Wrap);
                 else
                 {
-                    T(g, GameLog.Say(log.ExitKind, log.ExitWhy), big, x, y, w, 26, log.ExitKind == "sam" || log.ExitKind == "zavreno" ? Theme.Text : Theme.Warn, One); T(g, When.Day(log.ExitAt, now) + (log.Place != "" && Math.Abs((log.PlaceAt - log.ExitAt).TotalMinutes) < 15 ? "  ·  " + log.Place : ""), txt, x, y + 28, w, 20, Theme.Dim, One);
+                    T(g, GameLog.Say(log.ExitKind, log.ExitWhy), big, x, y, w, 26, log.ExitKind == "sam" || log.ExitKind == "zavreno" ? Theme.Text : Theme.Warn, One); T(g, When.Day(log.ExitAt, now) + (log.Place != "" && Math.Abs((log.PlaceAt - log.ExitAt).TotalMinutes) < 15 ? "  ·  " + Loc.From(log.Place) : ""), txt, x, y + 28, w, 20, Theme.Dim, One);
                     T(g, GameLog.Guess(log.ExitKind, log.Station), txt, x, y + 56, w, 38, Color.FromArgb(147, 197, 253), Wrap); T(g, "Je to odhad. Když ses odhlásil v posteli lodi, probudíš se v ní.", txt, x, y + 98, w, 36, Theme.Dim, Wrap);
                 }
                 T(g, "Přihlas se do hry pro více informací.", txt, x, A.Bottom - 30, w, 20, Theme.Text, One);
@@ -359,7 +359,7 @@ namespace Mektos
             // co se stalo mezitim
             Box(g, D, "Zatímco jsi tu nebyl"); y = D.Y + 38; x = D.X + 14; w = D.Width - 28; if (Away.Count == 0) T(g, "Nic nedoběhlo.", txt, x, y, w, 20, Theme.Dim, One);
             var dd = Deaths == null ? null : Deaths.Last; int end = D.Bottom - (dd == null ? 34 : 136);
-            if (dd != null) { using (var p = new Pen(Color.FromArgb(30, 41, 59))) g.DrawLine(p, x, end, x + w, end); T(g, "POSLEDNÍ SMRT", h1, x, end + 8, w, 20, Theme.Dim, One); T(g, dd.Place == "" ? "Místo hra neposlala" : dd.Place, txt, x, end + 32, w, 20, Theme.Text, One); T(g, When.Day(dd.At, now) + ", " + dd.What + (dd.Contract == "" ? "" : ", kontrakt " + dd.Contract), txt, x, end + 54, w, 20, Theme.Dim, One); }
+            if (dd != null) { using (var p = new Pen(Color.FromArgb(30, 41, 59))) g.DrawLine(p, x, end, x + w, end); T(g, "POSLEDNÍ SMRT", h1, x, end + 8, w, 20, Theme.Dim, One); T(g, dd.Place == "" ? "Místo hra neposlala" : Loc.From(dd.Place), txt, x, end + 32, w, 20, Theme.Text, One); T(g, When.Day(dd.At, now) + ", " + dd.What + (dd.Contract == "" ? "" : ", kontrakt " + dd.Contract), txt, x, end + 54, w, 20, Theme.Dim, One); }
             foreach (var a in Away) { if (y + 22 > end) break; T(g, "• " + a, txt, x, y, w, 20, Theme.Text, One); y += 23; }
             int bp; lock (log) bp = log.Prints.Count; T(g, "Blueprintů v záznamech hry: " + bp + (log.Busy ? "  (ještě procházím " + log.Left + " souborů)" : ""), txt, x, D.Bottom - 28, w, 20, Theme.Dim, One);
         }
@@ -402,7 +402,7 @@ namespace Mektos
     // ---------- Komodity z UEX ----------
     class Uex
     {
-        public class P { public int Terminal; public string What, Where; public double Buy, Sell, Stock, Want; public DateTime At; }
+        public class P { public Loc L; public int Terminal; public string What, Where; public double Buy, Sell, Stock, Want; public DateTime At; }
         public class Sum { public string What; public P Buy, Sell; public double Gain { get { return Buy == null || Sell == null ? double.NaN : Sell.Sell - Buy.Buy; } } }
         public static List<P> Read(string json)
         {
@@ -427,29 +427,34 @@ namespace Mektos
     class GoodsPage : TablePage
     {
         volatile List<Uex.P> all = new List<Uex.P>(); DateTime got; readonly DataGridView more = new DataGridView();
-        public GoodsPage() : base("Hledat:", new[] { "Komodita", "Nejlevněji koupíš", "Cena", "Skladem", "Nejdráž prodáš", "Cena", "Rozdíl na SCU" }, new[] { 110f, 130f, 55f, 55f, 130f, 55f, 70f })
+        public GoodsPage() : base("Hledat:", new[] { "Komodita", "Nejlevněji koupíš", "Cena", "Skladem", "Nejdráž prodáš", "Cena", "Rozdíl na SCU" }, new[] { 95f, 170f, 45f, 48f, 170f, 45f, 62f })
         {
-            Setup(more, new[] { "Terminál", "Koupíš za", "Skladem SCU", "Prodáš za", "Poptávka SCU", "Údaj z" }, new[] { 170f, 60f, 60f, 60f, 70f, 80f }); more.Dock = DockStyle.Bottom; more.Height = 210; Controls.Add(more); Controls.SetChildIndex(more, 1);
-            grid.SelectionChanged += delegate { Detail(); };
+            Setup(more, new[] { "Terminál", "Koupíš za", "Skladem SCU", "Prodáš za", "Poptávka SCU", "Údaj z" }, new[] { 210f, 55f, 60f, 55f, 66f, 74f }); more.Dock = DockStyle.Bottom; more.Height = 210; Controls.Add(more); Controls.SetChildIndex(more, 1);
+            grid.CellFormatting += Shorten; more.CellFormatting += Shorten; grid.SelectionChanged += delegate { Detail(); };
         }
         protected override string Fetch(bool fresh)
         {
             string f = Net.Cache("uex.json"); bool has = File.Exists(f); var age = has ? DateTime.UtcNow - File.GetLastWriteTimeUtc(f) : TimeSpan.MaxValue; string err = "";
             if (!has || age.TotalMinutes > (fresh ? 5 : 60)) try { string t = Net.Get("https://api.uexcorp.uk/2.0/commodities_prices_all"); if (Uex.Read(t).Count == 0) throw new FormatException("prázdná odpověď"); Net.Keep("uex.json", t); } catch (Exception ex) { if (!has) throw; err = "UEX teď neodpovídá (" + ex.Message + "), ukazuji starší data."; }
-            all = Uex.Read(File.ReadAllText(f, Encoding.UTF8)); got = File.GetLastWriteTimeUtc(f); return err;
+            var l = Uex.Read(File.ReadAllText(f, Encoding.UTF8)); Dictionary<int, Loc> t1 = null; try { t1 = Loc.Terminals(Places.Get("uex-terminaly.json", "https://api.uexcorp.uk/2.0/terminals", 72)); } catch (Exception ex) { Program.Trace("terminaly: " + ex.Message); }
+            foreach (var p in l) { Loc w; p.L = t1 != null && t1.TryGetValue(p.Terminal, out w) ? new Loc { Name = p.Where, Body = w.Body, Sys = w.Sys } : new Loc { Name = p.Where }; } all = l; got = File.GetLastWriteTimeUtc(f); return err;
         }
         protected override string About() { return "Data: UEX (uexcorp.space), hlásí je hráči, takže nemusí sedět přesně. Staženo " + When.Day(got, DateTime.UtcNow) + ". Ceny jsou v aUEC za SCU."; }
+        static void Shorten(object o, DataGridViewCellFormattingEventArgs e)
+        {
+            var l = e.Value as Loc; if (l == null) return; var g = (DataGridView)o; int w = g.Columns[e.ColumnIndex].Width - 10; e.Value = l.Fit(t => TextRenderer.MeasureText(t, g.Font, Size.Empty, TextFormatFlags.NoPadding).Width, w); e.FormattingApplied = true; g.Rows[e.RowIndex].Cells[e.ColumnIndex].ToolTipText = l.ToString();
+        }
         static object N(double v) { return v <= 0 ? null : (object)Math.Round(v); }
         protected override void Fill()
         {
             var l = all; var rows = new List<DataGridViewRow>();
-            foreach (var s in Uex.Best(l)) { if (!Has(s.What) && !(find.Text.Trim().Length > 2 && l.Exists(p => p.What == s.What && Has(p.Where)))) continue; var r = new DataGridViewRow(); r.CreateCells(grid, s.What, s.Buy == null ? "" : s.Buy.Where, s.Buy == null ? null : N(s.Buy.Buy), s.Buy == null ? null : N(s.Buy.Stock), s.Sell == null ? "" : s.Sell.Where, s.Sell == null ? null : N(s.Sell.Sell), double.IsNaN(s.Gain) ? null : (object)Math.Round(s.Gain)); rows.Add(r); }
+            foreach (var s in Uex.Best(l)) { if (!Has(s.What) && !(find.Text.Trim().Length > 2 && l.Exists(p => p.What == s.What && Has(p.L.ToString())))) continue; var r = new DataGridViewRow(); r.CreateCells(grid, s.What, s.Buy == null ? null : s.Buy.L, s.Buy == null ? null : N(s.Buy.Buy), s.Buy == null ? null : N(s.Buy.Stock), s.Sell == null ? null : s.Sell.L, s.Sell == null ? null : N(s.Sell.Sell), double.IsNaN(s.Gain) ? null : (object)Math.Round(s.Gain)); rows.Add(r); }
             grid.Rows.Clear(); grid.Rows.AddRange(rows.ToArray()); foreach (int c in new[] { 2, 3, 5, 6 }) { grid.Columns[c].DefaultCellStyle.Format = "N0"; grid.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight; } Detail();
         }
         void Detail()
         {
             more.Rows.Clear(); if (grid.CurrentRow == null) return; string w = grid.CurrentRow.Cells[0].Value as string; var l = all.FindAll(p => p.What == w); l.Sort((a, b) => (b.Sell > 0 ? b.Sell : -1e12 + b.Buy).CompareTo(a.Sell > 0 ? a.Sell : -1e12 + a.Buy));
-            foreach (var p in l) more.Rows.Add(p.Where, N(p.Buy), N(p.Stock), N(p.Sell), N(p.Want), When.Day(p.At, DateTime.UtcNow)); for (int c = 1; c < 5; c++) { more.Columns[c].DefaultCellStyle.Format = "N0"; more.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight; }
+            foreach (var p in l) more.Rows.Add(p.L, N(p.Buy), N(p.Stock), N(p.Sell), N(p.Want), When.Day(p.At, DateTime.UtcNow)); for (int c = 1; c < 5; c++) { more.Columns[c].DefaultCellStyle.Format = "N0"; more.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight; }
         }
     }
 

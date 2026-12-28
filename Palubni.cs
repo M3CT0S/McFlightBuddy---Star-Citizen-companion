@@ -22,7 +22,7 @@ namespace Mektos
         public bool Actor, Ship, Seated, OnFoot, Landed, Armistice, ShieldGen, InGame; public string Class = "", Name = "", Place = "", Dest = "", Contract = "", Objective = "";
         public GearState Gear; public int Nav, Q, OpMode, Crime, ObjDone, ObjTotal, Decoy, Noise; public long Uec;
         public double Speed, H2 = double.NaN, QFuel = double.NaN, Alt = double.NaN, Radar = double.NaN, Shield = double.NaN, Hull = double.NaN, Spool, Calib, Eta = double.NaN, Dist = double.NaN;
-        public double Health = double.NaN, Oxygen = double.NaN, Hunger = double.NaN, Thirst = double.NaN, Temp = double.NaN, Outside = double.NaN, Gravity = double.NaN, Pressure = double.NaN, Vsi = double.NaN; public bool? Breath; public string Giver = "", ContractId = ""; public long EndsAt;
+        public double Health = double.NaN, Oxygen = double.NaN, Hunger = double.NaN, Thirst = double.NaN, Temp = double.NaN, Outside = double.NaN, Gravity = double.NaN, Pressure = double.NaN, Vsi = double.NaN; public double HealthMax; public bool? Breath; public string Giver = "", ContractId = ""; public long EndsAt;
 
         static double Ratio(Pb p, int field)
         {
@@ -57,7 +57,7 @@ namespace Mektos
                 Pb v = actor.Sub(1), a = actor.Sub(2), env = actor.Sub(3);
                 if (v != null)
                 {
-                    s.Health = Ratio(v, 1); s.Oxygen = Ratio(v, 2); s.Hunger = Ratio(v, 3); s.Thirst = Ratio(v, 4);
+                    s.Health = Ratio(v, 1); { Pb hg = v.Sub(1); if (hg != null) s.HealthMax = hg.Num(2, 0); } s.Oxygen = Ratio(v, 2); s.Hunger = Ratio(v, 3); s.Thirst = Ratio(v, 4);
                     Pb t = v.Sub(5); if (t != null) s.Temp = Real(t.Num(1, N)); s.Gravity = Real(v.Num(8, 0)); s.Pressure = Real(v.Num(9, 0));
                 }
                 if (env != null) { s.Outside = Real(env.Num(1, N)); s.Breath = env.Int(3) != 0; }
@@ -849,7 +849,7 @@ tick();setInterval(tick,500);</script></body></html>";
             "#", "Okolí a úkoly", "armin", "Zóna příměří", "crime", "CrimeStat", "objective", "Splněný úkol", "refinery", "Hotová rafinerie a další časovače",
             "#", "Kontrolky a zvuky", "shieldled", "Štíty dole: blikají všechny kontrolky", "hullled", "Poškozený trup: bliká kontrolka L", "warnled", "N problikne oranžově při varování", "lockled", "N bliká červeně při zaměření", "cockpit", "Zvuky kokpitu při cvaknutí páčkou", "diary", "Lodní deník do souboru denik.csv",
             "#", "Druhá obrazovka", "webpips", "Ovládání energie (pipy) z tabletu",
-            "#", "Overlay přes hru", "qtime", "Kvantový skok", "board", "Časovače", "boardex", "V Pyru i odpočet hangáru", "hudalt", "Výška a klesání", "hudair", "Dusíš se bez helmy", "hudinj", "Zranění a postihy", "huddest", "Co je v cíli skoku", "hudcon", "Sledovaný kontrakt", "huddeals", "Přijaté kontrakty", "hudhunt", "Lov blueprintů", "huddeath", "Místo poslední smrti (20 minut)", "hudled", "Kontrolky jako na panelu",
+            "#", "Overlay přes hru", "qtime", "Kvantový skok", "board", "Časovače", "boardex", "V Pyru i odpočet hangáru", "hudalt", "Výška a klesání", "hudair", "Dusíš se bez helmy", "hudinj", "Zranění a postihy", "huddest", "Co je v cíli skoku", "hudship", "Tipy k lodi (minuta po nasednutí)", "hudcon", "Sledovaný kontrakt", "huddeals", "Přijaté kontrakty", "hudhunt", "Lov blueprintů", "huddeath", "Místo poslední smrti (20 minut)", "hudled", "Kontrolky jako na panelu",
             "#", "Program", "gamelog", "Číst log hry (odhlášení, blueprinty)", "splash", "Úvodní animace" };
         // tykaji se jen Switch Panelu
         public static readonly string[] PanelOnly = { "gear", "qled", "shieldled", "hullled", "warnled", "lockled", "cockpit" };

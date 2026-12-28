@@ -16,6 +16,7 @@ Bezplatný pomocník do **Star Citizenu** pro Windows. Vytvořil **M3CT0S**. Dř
 - **Klávesy ve hře:** přehled a úpravy ovládání, uložené jako profil pro hru
 - **Domovská obrazovka:** jak a kde jsi naposledy skončil, kde se nejspíš objevíš a co mezitím doběhlo
 - **Časovače přes hru:** rafinerie, tisk karet a cyklus Executive Hangaru, přežijí i vypnutí programu
+- **Tipy k lodi:** letové vlastnosti, srovnání a rady, jak s ní bojovat
 - **Kontrakty a lov blueprintů:** přehled přijatých kontraktů, co lovíš, kolik materiálu chybí a které mise blueprint dávají
 - **Komodity a blueprinty:** ceny z [UEX](https://uexcorp.space), přehled získaných blueprintů podle [Star Citizen Wiki](https://star-citizen.wiki)
 - **Hlasové povely** s tlačítkem pro mluvení, zpracované jen na tvém PC
@@ -41,7 +42,7 @@ Soubor `McFlightBuddy.exe` je tu jen pro aktualizaci starších verzí. Je stejn
 
 ## Soukromí
 
-Používá oficiální telemetrii hry, nečte její paměť. Data ze hry ani zvuk z mikrofonu nikam neposílá. Pro domovskou obrazovku a blueprinty čte soubor `Game.log`, jen na tvém PC a jde to vypnout. Na internet se připojuje kvůli nové verzi a času hangáru (GitHub) a stahuje veřejná data: z UEX ceny, stanice a zboží (pro záložku Komodity a prvek overlaye Co je v cíli skoku), ze Star Citizen Wiki blueprinty a odměny kontraktů (pošle se jí jen číslo druhu kontraktu nebo blueprintu, nic o tobě).
+Používá oficiální telemetrii hry, nečte její paměť. Data ze hry ani zvuk z mikrofonu nikam neposílá. Pro domovskou obrazovku a blueprinty čte soubor `Game.log`, jen na tvém PC a jde to vypnout. Na internet se připojuje kvůli nové verzi a času hangáru (GitHub) a stahuje veřejná data: z UEX ceny, stanice a zboží (pro záložku Komodity a prvek overlaye Co je v cíli skoku), ze Star Citizen Wiki blueprinty, odměny kontraktů a vlastnosti lodí (pošle se jí jen druh kontraktu, blueprintu nebo lodi, nic o tobě).
 
 ## Kontakt
 
