@@ -435,19 +435,9 @@ namespace Mektos
     class VoiceForm : Form
     {
         readonly Settings cfg; readonly Commands cmds; readonly Talk talk; readonly Action save; readonly Func<string> client; readonly DataGridView grid = new DataGridView(); readonly Label heard = new Label(), miss = new Label(); TeachDialog teach;
-        public VoiceForm(Settings c, Commands cm, Talk t, Action saveCfg, Action voice, Action sample, Func<string> gameClient)
+        public VoiceForm(Settings c, Commands cm, Talk t, Action saveCfg, Func<string> gameClient)
         {
-            cfg = c; cmds = cm; talk = t; save = saveCfg; client = gameClient; Text = "Hlas a povely"; Font = new Font("Segoe UI", 9f); ClientSize = new Size(720, 690); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterParent; int y = 10;
-            Head("Hlas programu", ref y);
-            var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; cb.SetBounds(14, y, 200, 24); var names = VoicePack.Names(); foreach (var n in names) cb.Items.Add(n); cb.Items.Add("Hlas z Windows"); cb.SelectedIndex = names.IndexOf(cfg.VoiceName) >= 0 ? names.IndexOf(cfg.VoiceName) : names.Count;
-            var fx = new CheckBox { Text = "Znít jako z reproduktoru lodi", Checked = cfg.Opt["shipfx"] }; fx.SetBounds(228, y, 206, 24); var hs = new CheckBox { Text = "Sluchátka pilota", Checked = cfg.Opt["headset"] }; hs.SetBounds(440, y, 150, 24); hs.CheckedChanged += delegate { cfg.Opt["headset"] = hs.Checked; save(); voice(); }; var pl = new Button { Text = "Ukázka" }; pl.SetBounds(600, y - 2, 90, 28); pl.Click += delegate { sample(); };
-            cb.SelectedIndexChanged += delegate { cfg.VoiceName = cb.SelectedIndex < names.Count ? names[cb.SelectedIndex] : ""; save(); voice(); }; fx.CheckedChanged += delegate { cfg.Opt["shipfx"] = fx.Checked; save(); voice(); }; y += 38;
-            Head("Souhra se hrou", ref y);
-            var lw = new Label { Text = "S běžným hlášením počkat na počítač lodi:" }; lw.SetBounds(14, y + 3, 250, 20); var wt = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; wt.SetBounds(270, y, 90, 24); for (int i = 0; i <= 5; i++) wt.Items.Add(i == 0 ? "nečekat" : i + " s"); wt.SelectedIndex = Math.Min(5, cfg.VoiceWait); wt.SelectedIndexChanged += delegate { cfg.VoiceWait = Sound.Wait = wt.SelectedIndex; save(); };
-            var ld = new Label { Text = "Hru při hlášení ztlumit na:" }; ld.SetBounds(390, y + 3, 170, 20); var dk = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; dk.SetBounds(564, y, 90, 24); int[] dv = { 100, 80, 60, 45, 30, 15 }; foreach (int d in dv) dk.Items.Add(d == 100 ? "netlumit" : d + " %"); dk.SelectedIndex = Math.Max(0, Array.IndexOf(dv, cfg.Duck)); dk.SelectedIndexChanged += delegate { cfg.Duck = Ducker.Percent = dv[dk.SelectedIndex]; save(); }; y += 30;
-            var tp = new Label { Text = "Naléhavá varování nečekají nikdy. Co hra hlásí sama, vypni ve Vybrat hlášení…", Tag = 2 }; tp.SetBounds(14, y, 690, 20); y += 26;
-            Controls.AddRange(new Control[] { cb, fx, hs, pl, lw, wt, ld, dk, tp });
-            Head("Hlasové povely", ref y);
+            cfg = c; cmds = cm; talk = t; save = saveCfg; client = gameClient; Text = "Hlasové povely"; Font = new Font("Segoe UI", 9f); ClientSize = new Size(720, 690); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterParent; int y = 10;
             var on = new CheckBox { Text = "Zapnuto", Checked = cfg.Opt["voicecmd"] }; on.SetBounds(14, y, 80, 24); on.CheckedChanged += delegate { cfg.Opt["voicecmd"] = talk.On = on.Checked; save(); };
             var bt = new Button { Text = "Tlačítko pro mluvení…" }; bt.SetBounds(100, y - 2, 160, 28); var lb = new Label { Text = Bound() }; lb.SetBounds(268, y + 3, 230, 20); lb.AutoEllipsis = true;
             bt.Click += delegate { using (var d = new TalkDialog()) if (d.ShowDialog(this) == DialogResult.OK) { cfg.TalkKey = talk.Bind = d.Result; lb.Text = Bound(); save(); } };

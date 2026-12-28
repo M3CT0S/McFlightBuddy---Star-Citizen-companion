@@ -83,16 +83,16 @@ ZVUKY
   stoupající houkačka a hlas      Shields down: štíty jsou na nule
   hluboké údery a hlas            Hull damage, Hull critical: hned a ještě jednou za 10 s
   klesající dvojtón               radar nemá proud (při skoku se nehlásí)
-Hlas (Hlasová upozornění) dodá: Enemy lock, Missile, Check gear, Radar offline.
+Tohle jsou původní zvuky, v kartě Zvuk si je u každého upozornění změníš.
+Hlas dodá: Enemy lock, Missile, Check gear, Radar offline.
 Věty změníš v nastaveni.ini u řádků say., prázdná = jen pípnutí. Soubor
 upravuj při zavřeném programu.
-Vyzkoušíš je tlačítkem Přehrát, dole v nabídce jsou i všechny věty hlasu. Hlasitost je společná.
-Samotné kontrolky bez zvuku vyzkoušíš v seznamu "Zkouška kontrolek…" vpravo
+Kontrolky podvozku a skoku vyzkoušíš v seznamu "Zkouška kontrolek…" vpravo
 nad tabulkou. Do hry se při tom nic neposílá.
 Spoléhej i na varování ve hře, program jen opakuje to, co hra pošle.
 
 DOMOV
-Po úvodní animaci (vypneš ji ve Vybrat hlášení, část Program) se ukáže Domov:
+Po úvodní animaci (vypneš ji v Nastavení, Funkce a overlay) se ukáže Domov:
   Naposledy ve hře   kdy a jak hra skončila: odhlášení, AFK, výpadek nebo pád.
                      Odhad, kde se objevíš, je poslední navštívená stanice.
   Executive Hangar   odpočet otevření a zavření v Pyru, světla jsou jako ve hře.
@@ -105,7 +105,7 @@ Po úvodní animaci (vypneš ji ve Vybrat hlášení, část Program) se ukáže
 Časovače se ukazují i přes hru (v okně bez okrajů). Místo změníš v Upravit overlay.
 Hangár se v okénku ukáže jen v Pyru.
 Odhlášení, blueprinty a hotovou rafinerii program čte ze souboru Game.log. Jen čte, nic
-nemění a nikam neposílá. Vypneš to ve Vybrat hlášení: Číst log hry.
+nemění a nikam neposílá. Vypneš to v Nastavení, Funkce a overlay: Číst log hry.
 
 KONTRAKTY A LOV BLUEPRINTŮ
 Kontrakty: všechny přijaté i ukončené, čtou se z logu hry. Když ve hře nějaký zmizel a tady
@@ -134,9 +134,23 @@ ukážou i přes hru, když do lodi nasedneš.
 NASTAVENÍ
 Části okna sbalíš a rozbalíš kliknutím na jejich nadpis, program si to pamatuje.
 
-VYBRAT HLÁŠENÍ
-Zaškrtávátky zapneš a vypneš každé hlášení zvlášť. Vypnuté nehlásí, nepíská
-ani nebliká. Platí hned a okno může zůstat otevřené při hraní.
+KARTA ZVUK
+Nahoře je celková hlasitost, zvlášť zvuky a hlas, výběr hlasatele a souhra s hlasem hry.
+Pod tím je tabulka všech upozornění. U každého nastavíš:
+  Hlásit      vypnuté nehlásí, nepíská ani nebliká
+  Zvuk        původní, žádný, jeden z 18 varovačů skutečných letadel, nebo vlastní WAV
+  Hlas        jestli k tomu hlasatel něco řekne
+  Kontrolky   které a jakou barvou, stejně blikají i kontrolky v overlayi
+  Blikání     podle zvuku (rytmus se vyčte přímo z něj, souvislý tón svítí stále),
+              pomalu, normálně, rychle, nebo svítí stále
+Po každé změně se upozornění hned přehraje, znovu ho pustíš šipkou vpravo. Změněné
+hodnoty jsou modré. Nic se při tom neposílá do hry.
+Vlastní zvuk přidáš tlačítkem, nebo ho dej do složky alarmy vedle programu. Musí to být WAV,
+hlasitost se srovná sama. Letící raketa hraje dokola, u ostatních zazní nejvýš 2,5 s.
+Tady jsou i Hlasové povely.
+
+FUNKCE A OVERLAY
+V Nastavení: co se ukazuje přes hru, čtení logu, deník a další funkce programu.
 
 OBRÁZEK PANELU
 Ukazuje živě polohu každého prvku a jeho funkci. Modře svítí poloha, která právě platí.
@@ -207,7 +221,7 @@ Palubní systémy, Klávesy pro MFD. Profil pak jednou načti ve hře.
 
 HLAS A POVELY
 Hlasy Emma, George a Heart jsou přímo v programu, nebo vyber hlas z Windows.
-Sluchátka pilota: všechny hlasy zní jako z přilby, vypneš v Hlas a povely.
+Sluchátka pilota: všechny hlasy zní jako z přilby, vypneš v kartě Zvuk.
 Souhra se hrou: běžná hlášení počkají 2 s, až domluví počítač lodi, a hra se při
 hlášení ztlumí. Naléhavá varování nečekají. Hlasitost hry se pak sama vrátí.
 Povely:
@@ -245,7 +259,7 @@ KDYŽ TO NEFUNGUJE
   Když tam není, Windows ho vůbec nespustil. Zkus sestavit.bat.
 - "Hra odmítla heslo": zkopíruj ho ze hry znovu.
 - "Hra neběží nebo v ní není zapnutá telemetrie": viz krok 3.
-- Neslyšíš varování: klikni na "Přehrát" vedle posuvníku hlasitosti. Když nic nehraje, zkontroluj
+- Neslyšíš varování: klikni v kartě Zvuk na šipku u některého upozornění. Když nic nehraje, zkontroluj
   ve směšovači hlasitosti Windows, jestli MEKTOS není ztlumený.
 - Dole v okně je vidět, co program poslal a proč to hra odmítla.
 - Režim "Klávesnice (záloha)" posílá místo příkazů klávesy. Nevidí stav

@@ -260,21 +260,16 @@ namespace Mektos
     static class LedDemo
     {
         public static readonly string[] Items = { "", "Zkouška kontrolek…", "jump", "Kvantový skok celý", "charge", "Nabíjení quanta", "calib", "Zaměřování quanta", "fly", "Let quantem",
-            "shield", "Štíty dole", "hull", "Poškozený trup", "caution", "Běžné varování", "lock", "Zaměření (lock)", "missile", "Raketa", "down", "Podvozek venku", "move", "Podvozek se hýbe", "warn", "Podvozek nesouhlasí", "red", "Všechny červené" };
-        static bool Blink(DateTime now, int ms) { return now.Ticks / (TimeSpan.TicksPerMillisecond * ms) % 2 == 0; }
+            "down", "Podvozek venku", "move", "Podvozek se hýbe", "red", "Všechny červené" };
         // null = konec zkousky
         public static byte? Get(string id, double t, DateTime now)
         {
             if (id == "jump") { if (t < 4) id = "charge"; else if (t < 8) { id = "calib"; t -= 4; } else { id = "fly"; t -= 8; } }
-            if (t >= (id == "lock" || id == "caution" ? 1.5 : 4)) return null;
+            if (t >= 4) return null;
             var s = new Snap { Ship = true, OpMode = 8, Gear = GearState.Retracted };
             if (id == "charge") { s.Spool = Math.Min(0.98, t / 4); return JumpLeds.Get(s, now); }
             if (id == "calib") { s.Spool = 1; s.Calib = t / 3.5; return JumpLeds.Get(s, now); }
             if (id == "fly") { s.Q = 4; return JumpLeds.Get(s, now); }
-            if (id == "shield") return Callouts.ShieldLight(now);
-            if (id == "hull") return Callouts.HullLight(0, t < 2 ? 1 : 2, now);
-            if (id == "missile") return (byte)(Blink(now, 200) ? 56 : 0);
-            if (id == "warn") return t >= 2.06 ? (byte?)null : (byte)(Sound.GearLight(t * 1000) ? 63 : 0);
             return (byte)(id == "down" ? 7 : id == "move" ? 63 : id == "red" ? 56 : 0);
         }
     }
@@ -788,9 +783,9 @@ tick();setInterval(tick,500);</script></body></html>";
             cfg = c; tele = t; engine = e; guard = g; missile = inbound; note = say;
             Refinery = new Timers(Path.Combine(Path.GetDirectoryName(Settings.DefaultPath), "casovace.txt"));
             Voice.On = cfg.On;
-            Voice.Say += delegate(string id, string text) { Note(text); Speak(id); var h = Caution; if (h != null && Callouts.IsWarning(id) && cfg.On("warnled")) h(); };
-            Check.Say += Speak;
-            Refinery.Due += delegate(Timers.T x) { if (!cfg.On("refinery")) return; Note("Doběhlo: " + x.Name); if (cfg.Sound) Sound.Ding(); };
+            Voice.Say += delegate(string id, string text) { Note(text); Speak(id); var h = Caution; if (h != null) h(id); };
+            Check.Say += delegate(string id) { Speak(id); var h = Caution; if (h != null && cfg.On(id)) h(id); };
+            Refinery.Due += delegate(Timers.T x) { if (!cfg.On("refinery")) return; Note("Doběhlo: " + x.Name); if (cfg.Sound) Sound.Ding(); var h = Caution; if (h != null) h("refinery"); };
             Item("ck.power", "Napájení (BAT nahoru)", () => engine.SwitchOn("power")); Item("ck.engines", "Motory (ALT nahoru)", () => engine.SwitchOn("engines")); Item("ck.shields", "Štíty", () => engine.SwitchOn("shields"));
             Item("ck.radar", "Radar má proud", () => tele.State("sensors")); Item("ck.lights", "Světla", () => engine.SwitchOn("lights"));
             Item("ck.gear", "Podvozek venku", () => guard.Lever == null ? (bool?)null : guard.Lever.Value && (tele.Gear == GearState.Unknown || tele.Gear == GearState.Deployed));
@@ -803,8 +798,8 @@ tick();setInterval(tick,500);</script></body></html>";
         // funkce, ktere jde prepnout ze stranky Let na druhe obrazovce
         public static readonly string[] Switches = { "decoupled", "gsafe", "limiter", "gravity", "vtol", "lights", "night" };
         void Item(string id, string text, Func<bool?> done) { Check.Items.Add(new Checklist.Item { Id = id, Text = text, Done = done }); }
-        public volatile bool Choking; public volatile string Extra = "{}"; public event Action Caution, Died;
-        void Speak(string id) { if (cfg.Sound) Sound.Later(id); }
+        public volatile bool Choking; public volatile string Extra = "{}"; public event Action<string> Caution; public event Action Died;
+        void Speak(string id) { if (cfg.Sound && cfg.On(id)) Sound.Later(id); }
         public void Note(string t) { note(t); recent.Insert(0, DateTime.Now.ToString("HH:mm") + "  " + t); if (recent.Count > 8) recent.RemoveAt(8); }
 
         // vola se z okna zhruba petkrat za vterinu
@@ -872,25 +867,12 @@ tick();setInterval(tick,500);</script></body></html>";
             "#", "Loď a palivo", "radar", "Radar bez proudu (Radar offline)", "h2", "Dochází vodík", "qfuel", "Dochází kvantové palivo",
             "#", "Postava", "suffocating", "Dusíš se bez helmy (Suffocating)", "food", "Jídlo", "water", "Pití", "oxygen", "Kyslík", "temp", "Tělesná teplota",
             "#", "Okolí a úkoly", "armin", "Zóna příměří", "crime", "CrimeStat", "objective", "Splněný úkol", "refinery", "Hotová rafinerie a další časovače",
-            "#", "Kontrolky a zvuky", "shieldled", "Štíty dole: blikají všechny kontrolky", "hullled", "Poškozený trup: bliká kontrolka L", "warnled", "N problikne oranžově při varování", "lockled", "N bliká červeně při zaměření", "cockpit", "Zvuky kokpitu při cvaknutí páčkou", "diary", "Lodní deník do souboru denik.csv",
+            "#", "Ostatní", "cockpit", "Zvuky kokpitu při cvaknutí páčkou", "diary", "Lodní deník do souboru denik.csv",
             "#", "Druhá obrazovka", "webpips", "Ovládání energie (pipy) z tabletu",
             "#", "Overlay přes hru", "qtime", "Kvantový skok", "board", "Časovače", "boardex", "V Pyru i odpočet hangáru", "hudalt", "Výška a klesání", "hudair", "Dusíš se bez helmy", "hudinj", "Zranění a postihy", "huddest", "Co je v cíli skoku", "hudship", "Tipy k lodi (minuta po nasednutí)", "hudcon", "Sledovaný kontrakt", "huddeals", "Přijaté kontrakty", "hudhunt", "Lov blueprintů", "huddeath", "Místo poslední smrti (20 minut)", "hudled", "Kontrolky jako na panelu",
             "#", "Program", "gamelog", "Číst log hry (odhlášení, blueprinty)", "splash", "Úvodní animace" };
         // tykaji se jen Switch Panelu
-        public static readonly string[] PanelOnly = { "gear", "qled", "shieldled", "hullled", "warnled", "lockled", "cockpit" };
-        // vsechny vety pro nabidku Prehrat: skupina, popis, id hlaseni
-        public static List<string[]> Spoken()
-        {
-            var o = new List<string[]>(); string group = "";
-            for (int i = 0; i < List.Length; i += 2)
-            {
-                if (List[i] == "#") { group = List[i + 1]; continue; }
-                string cz = List[i + 1]; int cut = cz.IndexOf(" ("); if (cut > 0) cz = cz.Substring(0, cut);
-                for (int k = 0; k < Callouts.Phrases.Length; k += 2) if (Of(Callouts.Phrases[k]) == List[i]) o.Add(new[] { group, cz, Callouts.Phrases[k] });
-            }
-            for (int k = 0; k < Callouts.Phrases.Length; k += 2) if (Callouts.Phrases[k].StartsWith("ck.")) o.Add(new[] { "Checklist", "", Callouts.Phrases[k] });
-            return o;
-        }
+        public static readonly string[] PanelOnly = { "gear", "qled", "cockpit" };
         // hlaseni -> funkce, pod kterou patri
         public static string Of(string id)
         {
@@ -934,8 +916,10 @@ tick();setInterval(tick,500);</script></body></html>";
     {
         public FeaturesForm(Settings cfg, bool panel, Action changed, Action overlay)
         {
-            Text = "Hlášení a funkce"; Font = new Font("Segoe UI", 9f); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
-            var boxes = new List<CheckBox>(); bool bulk = false; int[] y = { 10, 10 }; int col = 0; var l = Features.List; if (!panel) { var k = new List<string>(); for (int i = 0; i < l.Length; i += 2) if (Array.IndexOf(Features.PanelOnly, l[i]) < 0) { k.Add(l[i]); k.Add(l[i + 1]); } l = k.ToArray(); }
+            Text = "Funkce a overlay"; Font = new Font("Segoe UI", 9f); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
+            var boxes = new List<CheckBox>(); bool bulk = false; int[] y = { 10, 10 }; int col = 0; var l = Features.List;
+            // hlaseni maji svou kartu Zvuk, tady jsou jen ostatni funkce a skupiny, ve kterych neco zbylo
+            var k = new List<string>(); for (int i = 0; i < l.Length; i += 2) if (l[i] == "#") { if (k.Count > 1 && k[k.Count - 2] == "#") k.RemoveRange(k.Count - 2, 2); k.Add(l[i]); k.Add(l[i + 1]); } else if (!Alerts.Feature(l[i]) && (panel || Array.IndexOf(Features.PanelOnly, l[i]) < 0)) { k.Add(l[i]); k.Add(l[i + 1]); } l = k.ToArray();
             for (int i = 0; i < l.Length; i += 2)
             {
                 if (l[i] == "#")

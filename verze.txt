@@ -1,3 +1,3 @@
-1.9.2
-0326eb0e178b3b4eb0dbd7fc61190d2502ae8591fd0afabe292c155f952fd71b
-poslední tři řádky výpisu pod obrázkem panelu
+1.10.0
+579b6ae9b269b9cf143e7c3eb2c415393ea593a63c229aef8a3249887029063e
+Nová karta Zvuk: hlasitost, hlasatel a u každého upozornění vlastní zvuk, hlas, kontrolky a jejich blikání. Přibylo 18 zvuků radarových varovačů skutečných letadel.
