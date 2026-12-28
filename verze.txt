@@ -1,3 +1,3 @@
-1.7.1
-452dfb49141e40a32de21ea953a3836926aeb8522419c0f67756e2761023499f
-odměny u sledovaného kontraktu
+1.8
+b667be74478fa249283af93fe38071f0080f21fac031bf9f249a0e941ab2370a
+nastavení každého prvku overlaye, přijaté kontrakty, lov blueprintů, poslední smrt

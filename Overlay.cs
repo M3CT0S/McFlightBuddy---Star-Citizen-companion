@@ -137,7 +137,7 @@ namespace Mektos
     // Hra posila cislo druhu kontraktu, databaze k nemu zna reputaci, predmety, blueprinty a nekdy i pevnou castku.
     class Missions
     {
-        public class Info { public string Money = "", Rep = "", Items = "", Foes = ""; public List<string> Prints = new List<string>(); }
+        public class Info { public string Who = "", Money = "", Rep = "", Items = "", Foes = ""; public List<string> Prints = new List<string>(); }
         readonly Dictionary<string, Info> done = new Dictionary<string, Info>(); readonly Dictionary<string, DateTime> tried = new Dictionary<string, DateTime>();
         static readonly System.Text.RegularExpressions.Regex guid = new System.Text.RegularExpressions.Regex("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         static void Names(object o, List<string> into)
@@ -151,11 +151,14 @@ namespace Mektos
             var m = Json.At(Json.Parse(json), "data"); var i = new Info(); double a = Json.Num(m, "reward_min"), b = Json.Num(m, "reward_max"); if (a > 0 || b > 0) i.Money = Span(a, b) + " aUEC";
             var p = new List<string>(); foreach (var x in Json.List(m, "reputation_gained")) if (Json.Num(x, "amount") > 0) p.Add("+" + Json.Num(x, "amount").ToString("N0") + " " + Json.Str(x, "faction")); i.Rep = string.Join(", ", p.ToArray()); p.Clear();
             foreach (var x in Json.List(m, "reward_items")) { var n = new List<string>(); Names(x, n); if (n.Count > 0) p.Add(Math.Max(1, Json.Num(x, "amount")).ToString("0") + "× " + n[0]); } i.Items = string.Join(", ", p.ToArray());
-            a = Json.Num(m, "enemy_count_min"); b = Json.Num(m, "enemy_count_max"); if (a > 0 || b > 0) i.Foes = Span(a, b); Names(Json.At(m, "blueprints"), i.Prints); return i;
+            a = Json.Num(m, "enemy_count_min"); b = Json.Num(m, "enemy_count_max"); if (a > 0 || b > 0) i.Foes = Span(a, b); Names(Json.At(m, "blueprints"), i.Prints);
+            string g = Json.Str(m, "mission_giver"); if (g == "") { p.Clear(); Names(Json.At(m, "mission_giver"), p); if (p.Count == 0) Names(Json.At(m, "faction"), p); g = p.Count > 0 ? p[0] : ""; } var sy = new List<string>(); foreach (var x in Json.List(m, "star_systems")) { string t = x as string ?? Json.Str(x, "name"); if (t != "") sy.Add(t.Replace(" System", "")); }
+            p.Clear(); Names(Json.At(m, "min_standing"), p); i.Who = g + (sy.Count > 0 ? ", " + string.Join(" a ", sy.ToArray()) : "") + (p.Count > 0 ? ", od hodnosti " + p[0] : ""); return i;
         }
+        public Info Known(string id) { Info i; lock (done) return done.TryGetValue((id ?? "").ToLowerInvariant(), out i) ? i : null; }
         public Info Get(string id, DateTime now)
         {
-            if (!guid.IsMatch(id)) return null; id = id.ToLowerInvariant();
+            if (!guid.IsMatch(id ?? "")) return null; id = id.ToLowerInvariant();
             lock (done) { Info i; if (done.TryGetValue(id, out i)) return i; DateTime t; if (tried.TryGetValue(id, out t) && (now - t).TotalMinutes < 10) return null; tried[id] = now; }
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -169,9 +172,9 @@ namespace Mektos
             return null;
         }
         // blueprinty: kolik jich muze padnout a kolik z nich hraci chybi
-        public static List<string[]> Lines(Info i, ICollection<string> have)
+        public static List<string[]> Lines(Info i, ICollection<string> have, Hunt hunt = null)
         {
-            var o = new List<string[]>(); if (i == null) return o; o.Add(new[] { "Odměna", i.Money == "" ? "částku ukáže mobiGlas" : i.Money }); if (i.Items != "") o.Add(new[] { "Předměty", i.Items }); if (i.Rep != "") o.Add(new[] { "Reputace", i.Rep }); if (i.Foes != "") o.Add(new[] { "Nepřátel", i.Foes });
+            var o = new List<string[]>(); if (i == null) return o; if (hunt != null) { var hot = hunt.Among(i.Prints); if (hot.Count > 0) o.Add(new[] { "★ Lovíš", string.Join(", ", hot.ToArray()) }); } o.Add(new[] { "Odměna", i.Money == "" ? "částku ukáže mobiGlas" : i.Money }); if (i.Items != "") o.Add(new[] { "Předměty", i.Items }); if (i.Rep != "") o.Add(new[] { "Reputace", i.Rep }); if (i.Foes != "") o.Add(new[] { "Nepřátel", i.Foes });
             if (i.Prints.Count > 0) { var miss = new List<string>(); foreach (var p in i.Prints) if (!have.Contains(p)) miss.Add(p); o.Add(new[] { "Blueprint", "možných " + i.Prints.Count + (miss.Count == 0 ? ", máš všechny" : ", chybí ti " + miss.Count + ": " + string.Join(", ", miss.GetRange(0, Math.Min(3, miss.Count)).ToArray()) + (miss.Count > 3 ? "…" : "")) }); } return o;
         }
     }
@@ -183,12 +186,13 @@ namespace Mektos
         public List<TimeBoard.Line> Timers = new List<TimeBoard.Line>();
         public bool Alt; public double Height, Climb; public string Sea = ""; public bool Danger; public int Leds; public bool Air, Blink;
         public List<string[]> Hurt = new List<string[]>(); // kde, tier, postih
-        public string Contract = "", Giver = "", Goal = "", Count = "", Ends = ""; public List<string[]> CLines = new List<string[]>(); public string DName = ""; public List<string[]> DLines = new List<string[]>();
+        public string Contract = "", Giver = "", Goal = "", Count = "", Ends = ""; public List<string[]> CLines = new List<string[]>(); public List<string[]> Deals = new List<string[]>(), HuntL = new List<string[]>(); public string HuntSum = ""; public string[] Death; public string DName = ""; public List<string[]> DLines = new List<string[]>();
         public static HudData Sample()
         {
             var d = new HudData { Jump = true, JDest = "MIC-L1 Shallow Frontier Station", JTime = "2:44", JDist = "12,5 Gm", JSpeed = "283 Mm/s", JDone = .35, Alt = true, Height = 1240, Climb = -34, Sea = "od moře 2 480 m", Leds = 1 | 2 | 16 | 4, Air = true, Blink = true, Contract = "Protection against Radcliff", Giver = "Citizens for Prosperity", Goal = "Defeat Hostile Ships", Count = "1 / 3", Ends = "zbývá 42:10", DName = "MIC-L1 Shallow Frontier Station" };
             d.Timers.Add(new TimeBoard.Line { Name = "Tisk karty", Time = "12:34", Done = .6 }); d.Timers.Add(new TimeBoard.Line { Name = "Stileron", Time = "hotovo", Done = 1, Ready = true }); d.Hurt.Add(new[] { "Pravá ruka", "T3", "víc se třese mířidlo, slabší úder · kterékoli lůžko" });
             d.CLines.Add(new[] { "Odměna", "částku ukáže mobiGlas" }); d.CLines.Add(new[] { "Předměty", "4× MG Scrip" }); d.CLines.Add(new[] { "Reputace", "+200 Foxwell Enforcement" }); d.CLines.Add(new[] { "Nepřátel", "15 až 21" }); d.CLines.Add(new[] { "Blueprint", "možných 23, chybí ti 21: Frost-Star SL, Frost-Star, Fridan…" });
+            d.Deals.Add(new[] { "Protection against Kimoto", "Eliminate Kimoto", "+75 Citizens For Prosperity" }); d.Deals.Add(new[] { "Master Rank - Large Cargo Haul", "Deliver 12/40 SCU of Organics", "★ Frost-Star" }); d.HuntL.Add(new[] { "Frost-Star", "Agricium 0,36 SCU, Hadanite 7×" }); d.HuntL.Add(new[] { "Omnisky III Cannon", "materiál máš" }); d.Death = new[] { "Pyro › Bloom › Jackson's Swap", "před 4 min, pěšky" };
             d.DLines.Add(new[] { "Kde", "Stanton, microTech Lagrange Point 1" }); d.DLines.Add(new[] { "Služby", "rafinerie, klinika, tankování, opravy" }); d.DLines.Add(new[] { "Součástky", "chladiče, štíty, kvantové pohony" }); d.DLines.Add(new[] { "Koupíš", "Agricium 2 310, Gold 5 820" }); d.DLines.Add(new[] { "Vykupují", "Stileron 9 400, Titanium 8 300" }); return d;
         }
     }
@@ -226,10 +230,20 @@ namespace Mektos
             new HudItem { Id = "con", Opt = "hudcon", Name = "Sledovaný kontrakt", W = 320, X = .985, Y = .5, H = delegate(HudData d) { int h = 92; foreach (var x in d.CLines) h += Lines(x[1], 34) * 17 + 3; return h + (d.CLines.Count > 0 ? 6 : 0); }, Live = d => d.Contract != "", Key = delegate(HudData d) { string k = d.Contract + d.Goal + d.Count + d.Ends; foreach (var x in d.CLines) k += x[1]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
                 T(g, d.Contract, 14, true, Theme.Text, 12, 6, w - 24, 22, 0, false); T(g, d.Goal, 13, false, blue, 12, 28, w - 24, 36, 0, true); T(g, d.Giver, 12, false, Theme.Dim, 12, 66, w - 150, 20, 0, false); T(g, d.Count + (d.Ends == "" ? "" : "   " + d.Ends), 12, true, Theme.Text, w - 152, 66, 140, 20, 2, false);
                 int y = 92; if (d.CLines.Count > 0) using (var p = new Pen(line)) g.DrawLine(p, 12, y - 2, w - 12, y - 2); foreach (var x in d.CLines) { int n = Lines(x[1], 34) * 17; T(g, x[0], 12, false, Theme.Dim, 12, y + 2, 74, 17, 0, true); T(g, x[1], 12, false, Theme.Text, 86, y + 2, w - 94, n + 2, 0, true); y += n + 3; } } },
+            new HudItem { Id = "all", Opt = "huddeals", Name = "Přijaté kontrakty", W = 320, X = .985, Y = .8, H = d => 32 + 56 * Math.Max(1, Math.Min(6, d.Deals.Count)), Live = d => d.Deals.Count > 0, Key = delegate(HudData d) { string k = ""; foreach (var x in d.Deals) k += x[0] + x[1] + x[2]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
+                T(g, "Přijaté kontrakty: " + d.Deals.Count, 12, false, Theme.Dim, 12, 5, w - 24, 18, 0, false); int y = 26, n = 0; foreach (var x in d.Deals) { if (n++ == 6) break; T(g, x[0], 13, true, Theme.Text, 12, y, w - 24, 19, 0, false); T(g, x[1], 12, false, blue, 12, y + 18, w - 24, 17, 0, false); T(g, x[2], 11, false, x[2].StartsWith("★") ? Theme.Warn : Theme.Dim, 12, y + 34, w - 24, 16, 0, false); y += 56; } } },
+            new HudItem { Id = "hunt", Opt = "hudhunt", Name = "Lov blueprintů", W = 300, X = .015, Y = .5, H = d => 32 + 38 * Math.Max(1, Math.Min(6, d.HuntL.Count)), Live = d => d.HuntL.Count > 0, Key = delegate(HudData d) { string k = ""; foreach (var x in d.HuntL) k += x[0] + x[1]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
+                T(g, "Lovíš", 12, false, Theme.Dim, 12, 5, w - 24, 18, 0, false); int y = 26, n = 0; foreach (var x in d.HuntL) { if (n++ == 6) break; T(g, "★ " + x[0], 13, true, Theme.Warn, 12, y, w - 24, 19, 0, false); T(g, x[1], 12, false, x[1] == "materiál máš" ? Theme.Good : Theme.Text, 12, y + 18, w - 24, 17, 0, false); y += 38; } } },
+            new HudItem { Id = "dead", Opt = "huddeath", Name = "Místo poslední smrti", W = 280, X = .015, Y = .9, H = d => 66, Live = d => d.Death != null, Key = d => d.Death[0] + d.Death[1], Paint = delegate(Graphics g, HudData d, int w, int h) {
+                T(g, "Poslední smrt", 12, false, Theme.Dim, 12, 5, w - 24, 18, 0, false); T(g, d.Death[0], 14, true, Theme.Text, 12, 22, w - 24, 20, 0, false); T(g, d.Death[1], 12, false, Theme.Dim, 12, 42, w - 24, 18, 0, false); } },
             new HudItem { Id = "dest", Opt = "huddest", Name = "Co je v cíli skoku", W = 360, X = .015, Y = .3, H = delegate(HudData d) { int h = 40; foreach (var x in d.DLines) h += Lines(x[1], 40) * 17 + 4; return h; }, Live = d => d.DLines.Count > 0, Key = delegate(HudData d) { string k = d.DName; foreach (var x in d.DLines) k += x[1]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
                 T(g, d.DName, 15, true, blue, 12, 6, w - 24, 24, 0, false); int y = 34; foreach (var x in d.DLines) { int n = Lines(x[1], 40) * 17; T(g, x[0], 12, false, Theme.Dim, 12, y, 74, 17, 0, true); T(g, x[1], 12, false, Theme.Text, 86, y, w - 96, n + 2, 0, true); y += n + 4; } } } };
     }
-    class HudPos { public double X, Y; public int Size = 100; }
+    class HudPos
+    {
+        public double X, Y; public int Size = 100, Alpha, Snap = 7; // Alpha 0 = spolecne kryti; Snap: 1 obrazovka, 2 prvky, 4 mrizka, 8 vypnuto
+        public double Cover(Settings c) { return (Alpha > 0 ? Alpha : c.HudAlpha) / 100.0; }
+    }
 
     // ---------- Jedno okenko overlaye ----------
     class HudWindow : Form
@@ -240,7 +254,7 @@ namespace Mektos
         // hra zustava videt, i kdyz hrac kouka na druhy monitor
         public static bool OtherMonitor() { RECT r; IntPtr h = GetForegroundWindow(); return h != IntPtr.Zero && GetWindowRect(h, out r) && !Screen.PrimaryScreen.Bounds.Contains(new Point((r.L + r.R) / 2, (r.T + r.B) / 2)); }
 
-        public readonly HudItem Item; public readonly HudPos Pos; readonly bool edit; HudData d; string key = ""; Point grab; public bool Selected; public event Action<HudWindow> Picked; public event Action<HudWindow, int> Resized; public Func<HudWindow, Point, Point> Snap; public event Action Dropped;
+        public readonly HudItem Item; public readonly HudPos Pos; readonly bool edit; HudData d; string key = ""; Point grab; public bool Selected; public event Action<HudWindow> Picked; public event Action<HudWindow, int> Resized; public event Action Stretched; int side; Rectangle from; Point down; public Func<HudWindow, Point, Point> Snap; public event Action Dropped;
         public HudWindow(HudItem i, HudPos p, bool editing, double opacity)
         {
             Item = i; Pos = p; edit = editing; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None; BackColor = Theme.Back; Text = i.Name; Opacity = opacity;
@@ -253,8 +267,21 @@ namespace Mektos
         public void Put() { Bounds = Area(Item, Pos, d, Screen.PrimaryScreen.Bounds); }
         public void Set(HudData x) { d = x; string k = Item.Key(x); if (k == key) return; key = k; var r = Area(Item, Pos, x, Screen.PrimaryScreen.Bounds); if (r != Bounds) Bounds = r; Invalidate(); }
         public void Moved() { var s = Screen.PrimaryScreen.Bounds; Pos.X = s.Width == Width ? 0 : Math.Max(0, Math.Min(1, (Left - s.X) / (double)(s.Width - Width))); Pos.Y = s.Height == Height ? 0 : Math.Max(0, Math.Min(1, (Top - s.Y) / (double)(s.Height - Height))); }
-        protected override void OnMouseDown(MouseEventArgs e) { if (!edit) return; grab = e.Location; var h = Picked; if (h != null) h(this); }
-        protected override void OnMouseMove(MouseEventArgs e) { if (!edit || e.Button != MouseButtons.Left) return; var p = new Point(Left + e.X - grab.X, Top + e.Y - grab.Y); if (Snap != null) p = Snap(this, p); if (p != Location) { Location = p; Moved(); } }
+        // okraj pod mysi: 1 vlevo, 2 vpravo, 4 nahore, 8 dole
+        int Side(Point p) { return (p.X < 8 ? 1 : p.X >= Width - 8 ? 2 : 0) | (p.Y < 8 ? 4 : p.Y >= Height - 8 ? 8 : 0); }
+        // velikost po tazeni za okraj, pomer stran zustava a protejsi okraj stoji
+        public static int Stretch(int size, Size was, int side, int dx, int dy) { double k = 0; if ((side & 3) != 0) k = (was.Width + ((side & 1) != 0 ? -dx : dx)) / (double)was.Width; if ((side & 12) != 0) k = Math.Max(k, (was.Height + ((side & 4) != 0 ? -dy : dy)) / (double)was.Height); return Math.Max(50, Math.Min(250, (int)Math.Round(size * k))); }
+        int sizeWas;
+        protected override void OnMouseDown(MouseEventArgs e) { if (!edit) return; grab = e.Location; side = Side(e.Location); from = Bounds; down = PointToScreen(e.Location); sizeWas = Pos.Size; var h = Picked; if (h != null) h(this); }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (!edit) return; if (e.Button != MouseButtons.Left) { int q = Side(e.Location); Cursor = q == 0 ? Cursors.SizeAll : q == 5 || q == 10 ? Cursors.SizeNWSE : q == 6 || q == 9 ? Cursors.SizeNESW : q < 4 ? Cursors.SizeWE : Cursors.SizeNS; return; }
+            if (side != 0)
+            {
+                var m = PointToScreen(e.Location); int n = Stretch(sizeWas, from.Size, side, m.X - down.X, m.Y - down.Y); if (n == Pos.Size) return; Pos.Size = n; var a = Area(Item, Pos, d, Screen.PrimaryScreen.Bounds);
+                Bounds = new Rectangle((side & 1) != 0 ? from.Right - a.Width : from.X, (side & 4) != 0 ? from.Bottom - a.Height : from.Y, a.Width, a.Height); Moved(); Invalidate(); var sh = Stretched; if (sh != null) sh(); return;
+            } var p = new Point(Left + e.X - grab.X, Top + e.Y - grab.Y); if (Snap != null) p = Snap(this, p); if (p != Location) { Location = p; Moved(); }
+        }
         protected override void OnMouseUp(MouseEventArgs e) { var h = Dropped; if (edit && h != null) h(); }
         protected override void OnMouseWheel(MouseEventArgs e) { var h = Resized; if (edit && h != null) h(this, e.Delta > 0 ? 5 : -5); }
         protected override void OnPaint(PaintEventArgs e)
@@ -277,53 +304,79 @@ namespace Mektos
             {
                 HudWindow w; open.TryGetValue(i.Id, out w); bool on = visible && !Editing && cfg.On(i.Opt) && i.Live(d);
                 if (!on) { if (w != null) { open.Remove(i.Id); w.Dispose(); } continue; }
-                if (w == null) { open[i.Id] = w = new HudWindow(i, cfg.Hud[i.Id], false, cfg.HudAlpha / 100.0); w.Set(d); w.Show(); w.Put(); } else w.Set(d);
+                if (w == null) { open[i.Id] = w = new HudWindow(i, cfg.Hud[i.Id], false, cfg.Hud[i.Id].Cover(cfg)); w.Set(d); w.Show(); w.Put(); } else w.Set(d);
             }
         }
         public void Close() { Show(new HudData(), false); }
     }
 
     // ---------- Upravit overlay ----------
+    class ToolBar1 : Form
+    {
+        public Func<Keys, bool> Key; public bool End; public Action Shut;
+        public ToolBar1(string t) { FormBorderStyle = FormBorderStyle.FixedToolWindow; Text = t; TopMost = true; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; Font = new Font("Segoe UI", 9f); AutoScaleMode = AutoScaleMode.None; }
+        protected override bool ProcessCmdKey(ref Message m, Keys k) { return Key != null && !(ActiveControl is TrackBar || ActiveControl is ComboBox) && Key(k) || k == Keys.Escape && Key != null && Key(k) || base.ProcessCmdKey(ref m, k); }
+        protected override void OnFormClosing(FormClosingEventArgs e) { if (!End) { e.Cancel = true; if (Shut != null) BeginInvoke(new MethodInvoker(Shut)); } base.OnFormClosing(e); }
+    }
     class OverlayEditor : Form
     {
-        readonly Settings cfg; readonly Action save; readonly HudData sample = HudData.Sample(); readonly Dictionary<string, HudWindow> win = new Dictionary<string, HudWindow>(); readonly Form bar = new Bar1(); HudWindow sel; int gx = -1, gy = -1; readonly Dictionary<string, CheckBox> boxes = new Dictionary<string, CheckBox>(); readonly Dictionary<string, Label> sizes = new Dictionary<string, Label>(); bool filling;
-        class Bar1 : Form { public Func<Keys, bool> Key; protected override bool ProcessCmdKey(ref Message m, Keys k) { return Key != null && Key(k) || base.ProcessCmdKey(ref m, k); } }
+        readonly Settings cfg; readonly Action save; readonly HudData sample = HudData.Sample(); readonly Dictionary<string, HudWindow> win = new Dictionary<string, HudWindow>(); readonly ToolBar1 bar = new ToolBar1("Upravit overlay"), one = new ToolBar1(""); HudWindow sel; int gx = -1, gy = -1; readonly Dictionary<string, CheckBox> boxes = new Dictionary<string, CheckBox>(); bool filling, closing;
+        readonly TrackBar tsize = new TrackBar { Minimum = 50, Maximum = 250 }, talpha = new TrackBar { Minimum = 30, Maximum = 100 }; readonly Label lsize = new Label(), lalpha = new Label(); readonly CheckBox snap = new CheckBox { Text = "Přichytávat tento prvek" }, sEdge = new CheckBox { Text = "k okrajům a středu obrazovky" }, sItem = new CheckBox { Text = "k ostatním prvkům" }, sGrid = new CheckBox { Text = "k mřížce" };
+        static readonly int[] steps = { 5, 10, 20, 40, 80 };
         public OverlayEditor(Settings c, Action saved)
         {
             cfg = c; save = saved; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; Bounds = Screen.PrimaryScreen.Bounds; TopMost = true; BackColor = Color.FromArgb(5, 8, 14); Opacity = 0.62; Text = "Upravit overlay"; AutoScaleMode = AutoScaleMode.None;
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); MouseDown += delegate { Select1(null); };
-            BuildBar(); Shown += delegate { foreach (var i in HudItem.All) Toggle(i, cfg.On(i.Opt)); bar.Show(this); bar.BringToFront(); }; FormClosed += delegate { save(); };
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); MouseDown += delegate { Pick(null); };
+            BuildBar(); BuildOne(); Shown += delegate { foreach (var i in HudItem.All) Toggle(i, cfg.On(i.Opt)); bar.Show(this); bar.BringToFront(); }; FormClosed += delegate { save(); };
         }
         void BuildBar()
         {
-            bar.FormBorderStyle = FormBorderStyle.FixedToolWindow; bar.Text = "Upravit overlay"; bar.TopMost = true; bar.ShowInTaskbar = false; bar.StartPosition = FormStartPosition.Manual; bar.Font = new Font("Segoe UI", 9f); bar.AutoScaleMode = AutoScaleMode.None; int y = 10;
-            foreach (var it in HudItem.All)
-            {
-                var i = it; var cb = new CheckBox { Text = i.Name, Checked = cfg.On(i.Opt) }; cb.SetBounds(12, y, 170, 24); cb.CheckedChanged += delegate { if (!filling) { cfg.Opt[i.Opt] = cb.Checked; Toggle(i, cb.Checked); } }; boxes[i.Id] = cb;
-                var a = new Button { Text = "−" }; a.SetBounds(188, y - 1, 28, 25); a.Click += delegate { Size1(i, -10); }; var b = new Button { Text = "+" }; b.SetBounds(262, y - 1, 28, 25); b.Click += delegate { Size1(i, 10); }; var l = new Label { TextAlign = ContentAlignment.MiddleCenter, Text = cfg.Hud[i.Id].Size + " %" }; l.SetBounds(217, y, 44, 24); sizes[i.Id] = l; bar.Controls.AddRange(new Control[] { cb, a, l, b }); y += 28;
-            }
-            y += 6; var gr = new CheckBox { Text = "Mřížka", Checked = cfg.Opt["hudgrid"] }; gr.SetBounds(12, y, 80, 24); var sn = new CheckBox { Text = "Přichytávání", Checked = cfg.Opt["hudsnap"] }; sn.SetBounds(96, y, 110, 24); var st = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; st.Items.AddRange(new object[] { "5 px", "10 px", "20 px", "40 px", "80 px" }); st.SelectedIndex = Math.Max(0, Array.IndexOf(steps, cfg.HudGrid)); st.SetBounds(214, y, 76, 24);
-            gr.CheckedChanged += delegate { cfg.Opt["hudgrid"] = gr.Checked; Invalidate(); }; sn.CheckedChanged += delegate { cfg.Opt["hudsnap"] = sn.Checked; }; st.SelectedIndexChanged += delegate { cfg.HudGrid = steps[st.SelectedIndex]; Invalidate(); }; y += 32;
-            var ol = new Label { Text = "Krytí okének" }; ol.SetBounds(12, y + 4, 90, 20); var op = new TrackBar { Minimum = 30, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, SmallChange = 5, LargeChange = 10, Value = cfg.HudAlpha }; op.SetBounds(104, y, 186, 26); op.ValueChanged += delegate { cfg.HudAlpha = op.Value; foreach (var w in win.Values) w.Opacity = op.Value / 100.0; }; y += 32;
-            var hint = new Label { Text = "Táhni myší, kolečko mění velikost. Šipky posunou vybraný prvek o 1 px, se Shiftem o 10.", ForeColor = Theme.Dim }; hint.SetBounds(12, y, 278, 34); y += 40;
-            var df = new Button { Text = "Výchozí rozvržení" }; df.SetBounds(12, y, 140, 30); df.Click += delegate { foreach (var i in HudItem.All) { var p = cfg.Hud[i.Id]; p.X = i.X; p.Y = i.Y; p.Size = 100; sizes[i.Id].Text = "100 %"; HudWindow w; if (win.TryGetValue(i.Id, out w)) { w.Put(); w.Invalidate(); } } };
-            var ok = new Button { Text = "Hotovo" }; ok.SetBounds(160, y, 130, 30); ok.Click += delegate { Close(); }; bar.Controls.AddRange(new Control[] { gr, sn, st, ol, op, hint, df, ok }); bar.ClientSize = new Size(302, y + 42); var s = Screen.PrimaryScreen.Bounds; bar.Location = new Point(s.X + (s.Width - bar.Width) / 2, s.Y + (s.Height - bar.Height) / 2 + 40);
-            Theme.Apply(bar); Theme.Paint(ok, true, Theme.Accent); hint.ForeColor = Theme.Dim; ((Bar1)bar).Key = Press; bar.FormClosing += delegate(object o, FormClosingEventArgs e) { if (!closing) { e.Cancel = true; BeginInvoke(new MethodInvoker(Close)); } };
+            int y = 10; foreach (var it in HudItem.All) { var i = it; var cb = new CheckBox { Text = i.Name, Checked = cfg.On(i.Opt) }; cb.SetBounds(12, y, 250, 24); cb.CheckedChanged += delegate { if (filling) return; cfg.Opt[i.Opt] = cb.Checked; Toggle(i, cb.Checked); HudWindow w; if (win.TryGetValue(i.Id, out w)) Pick(w); }; boxes[i.Id] = cb; bar.Controls.Add(cb); y += 25; }
+            y += 8; var gr = new CheckBox { Text = "Mřížka", Checked = cfg.Opt["hudgrid"] }; gr.SetBounds(12, y, 80, 24); var st = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; st.Items.AddRange(new object[] { "5 px", "10 px", "20 px", "40 px", "80 px" }); st.SelectedIndex = Math.Max(0, Array.IndexOf(steps, cfg.HudGrid)); st.SetBounds(186, y, 76, 24); y += 27;
+            var sn = new CheckBox { Text = "Přichytávání (celkově)", Checked = cfg.Opt["hudsnap"] }; sn.SetBounds(12, y, 250, 24); y += 30; gr.CheckedChanged += delegate { cfg.Opt["hudgrid"] = gr.Checked; Invalidate(); }; sn.CheckedChanged += delegate { cfg.Opt["hudsnap"] = sn.Checked; }; st.SelectedIndexChanged += delegate { cfg.HudGrid = steps[st.SelectedIndex]; Invalidate(); };
+            var hint = new Label { Text = "Klikni na prvek a ukáže se jeho nastavení. Táhni ho myší, za okraje mu změníš velikost. Šipky posouvají o 1 px, se Shiftem o 10." }; hint.SetBounds(12, y, 252, 52); y += 58;
+            var df = new Button { Text = "Vše výchozí" }; df.SetBounds(12, y, 120, 30); df.Click += delegate { foreach (var i in HudItem.All) Default(i); Refill(); }; var ok = new Button { Text = "Hotovo" }; ok.SetBounds(142, y, 120, 30); ok.Click += delegate { Close(); };
+            bar.Controls.AddRange(new Control[] { gr, st, sn, hint, df, ok }); bar.ClientSize = new Size(274, y + 42); var s = Screen.PrimaryScreen.Bounds; bar.Location = new Point(s.X + (s.Width - bar.Width) / 2, s.Y + (s.Height - bar.Height) / 2 + 60); Theme.Apply(bar); Theme.Paint(ok, true, Theme.Accent); hint.ForeColor = Theme.Dim; bar.Key = Press; bar.Shut = Close;
         }
-        static readonly int[] steps = { 5, 10, 20, 40, 80 }; bool closing;
-        protected override void OnFormClosing(FormClosingEventArgs e) { closing = true; foreach (var w in win.Values) w.Dispose(); win.Clear(); bar.Dispose(); base.OnFormClosing(e); }
+        void BuildOne()
+        {
+            Action<string, TrackBar, Label, int> row = delegate(string t, TrackBar b, Label l, int y) { var n = new Label { Text = t }; n.SetBounds(12, y + 4, 56, 20); b.TickStyle = TickStyle.None; b.AutoSize = false; b.SmallChange = 5; b.LargeChange = 10; b.SetBounds(68, y, 146, 26); l.SetBounds(216, y + 4, 46, 20); one.Controls.AddRange(new Control[] { n, b, l }); };
+            row("Velikost", tsize, lsize, 10); row("Krytí", talpha, lalpha, 40); snap.SetBounds(12, 74, 250, 24); sEdge.SetBounds(30, 98, 230, 24); sItem.SetBounds(30, 122, 230, 24); sGrid.SetBounds(30, 146, 230, 24);
+            var cx = new Button { Text = "Na střed ↔" }; cx.SetBounds(12, 180, 122, 28); var cy = new Button { Text = "Na střed ↕" }; cy.SetBounds(140, 180, 122, 28); var df = new Button { Text = "Výchozí" }; df.SetBounds(12, 214, 122, 28); var hi = new Button { Text = "Skrýt prvek" }; hi.SetBounds(140, 214, 122, 28);
+            one.Controls.AddRange(new Control[] { snap, sEdge, sItem, sGrid, cx, cy, df, hi }); one.ClientSize = new Size(274, 254); Theme.Apply(one); one.Key = Press; one.Shut = delegate { Pick(null); };
+            tsize.ValueChanged += delegate { if (!filling && sel != null) Size1(sel, tsize.Value); }; talpha.ValueChanged += delegate { if (filling || sel == null) return; sel.Pos.Alpha = talpha.Value; sel.Opacity = talpha.Value / 100.0; lalpha.Text = talpha.Value + " %"; };
+            EventHandler sh = delegate { if (filling || sel == null) return; sel.Pos.Snap = (sEdge.Checked ? 1 : 0) | (sItem.Checked ? 2 : 0) | (sGrid.Checked ? 4 : 0) | (snap.Checked ? 0 : 8); sEdge.Enabled = sItem.Enabled = sGrid.Enabled = snap.Checked; }; foreach (var c in new[] { snap, sEdge, sItem, sGrid }) c.CheckedChanged += sh;
+            cx.Click += delegate { if (sel != null) { sel.Pos.X = .5; sel.Put(); } }; cy.Click += delegate { if (sel != null) { sel.Pos.Y = .5; sel.Put(); } }; df.Click += delegate { if (sel != null) { Default(sel.Item); Refill(); } }; hi.Click += delegate { if (sel != null) boxes[sel.Item.Id].Checked = false; };
+        }
+        void Default(HudItem i) { var p = cfg.Hud[i.Id]; p.X = i.X; p.Y = i.Y; p.Size = 100; p.Alpha = 0; p.Snap = 7; HudWindow w; if (win.TryGetValue(i.Id, out w)) { w.Put(); w.Opacity = p.Cover(cfg); w.Invalidate(); } }
+        void Refill()
+        {
+            if (sel == null) return; filling = true; var p = sel.Pos; one.Text = sel.Item.Name; tsize.Value = p.Size; lsize.Text = p.Size + " %"; talpha.Value = (int)Math.Round(p.Cover(cfg) * 100); lalpha.Text = talpha.Value + " %"; snap.Checked = (p.Snap & 8) == 0; sEdge.Checked = (p.Snap & 1) != 0; sItem.Checked = (p.Snap & 2) != 0; sGrid.Checked = (p.Snap & 4) != 0; sEdge.Enabled = sItem.Enabled = sGrid.Enabled = snap.Checked; filling = false;
+        }
+        // nastaveni prvku stoji vedle nej, a kdyz to jde, tak mimo hlavni panel
+        public static Point Beside(Rectangle w, Size s, Rectangle screen, Rectangle avoid)
+        {
+            int y = Math.Max(screen.Y + 8, Math.Min(screen.Bottom - s.Height - 8, w.Y)); var tries = new[] { new Point(w.Right + 12, y), new Point(w.Left - s.Width - 12, y), new Point(Math.Max(screen.X + 8, Math.Min(screen.Right - s.Width - 8, w.X)), w.Bottom + 12), new Point(Math.Max(screen.X + 8, Math.Min(screen.Right - s.Width - 8, w.X)), w.Top - s.Height - 12) };
+            foreach (var strict in new[] { true, false }) foreach (var p in tries) { var r = new Rectangle(p, s); if (screen.Contains(r) && (!strict || !r.IntersectsWith(avoid))) return p; } return new Point(screen.X + 8, screen.Y + 8);
+        }
+        void Near() { if (sel != null) one.Location = Beside(sel.Bounds, one.Size, Screen.PrimaryScreen.Bounds, bar.Bounds); }
+        void Pick(HudWindow w)
+        {
+            if (sel != null && sel != w && !sel.IsDisposed) { sel.Selected = false; sel.Invalidate(); } sel = w; if (w == null) { one.Hide(); return; }
+            w.Selected = true; w.Invalidate(); Refill(); Near(); if (!one.Visible) one.Show(this); one.BringToFront();
+        }
+        void Size1(HudWindow w, int size) { w.Pos.Size = Math.Max(50, Math.Min(250, size)); w.Put(); w.Invalidate(); if (w == sel) Refill(); }
+        protected override void OnFormClosing(FormClosingEventArgs e) { closing = true; foreach (var w in win.Values) w.Dispose(); win.Clear(); bar.End = one.End = true; one.Dispose(); bar.Dispose(); base.OnFormClosing(e); }
         protected override bool ProcessCmdKey(ref Message m, Keys k) { return Press(k) || base.ProcessCmdKey(ref m, k); }
         bool Press(Keys k)
         {
-            if (k == Keys.Escape) { BeginInvoke(new MethodInvoker(Close)); return true; } if (sel == null) return false; int n = (k & Keys.Shift) != 0 ? 10 : 1; var c = k & Keys.KeyCode; int dx = c == Keys.Left ? -n : c == Keys.Right ? n : 0, dy = c == Keys.Up ? -n : c == Keys.Down ? n : 0; if (dx == 0 && dy == 0) return false;
+            if (k == Keys.Escape) { if (!closing) BeginInvoke(new MethodInvoker(Close)); return true; } if (sel == null) return false; int n = (k & Keys.Shift) != 0 ? 10 : 1; var c = k & Keys.KeyCode; int dx = c == Keys.Left ? -n : c == Keys.Right ? n : 0, dy = c == Keys.Up ? -n : c == Keys.Down ? n : 0; if (dx == 0 && dy == 0) return false;
             sel.Location = Inside(sel, new Point(sel.Left + dx, sel.Top + dy)); sel.Moved(); return true;
         }
-        void Select1(HudWindow w) { if (sel == w) return; if (sel != null && !sel.IsDisposed) { sel.Selected = false; sel.Invalidate(); } sel = w; if (w != null) { w.Selected = true; w.Invalidate(); } }
-        void Size1(HudItem i, int by) { var p = cfg.Hud[i.Id]; p.Size = Math.Max(50, Math.Min(250, p.Size + by)); sizes[i.Id].Text = p.Size + " %"; HudWindow w; if (win.TryGetValue(i.Id, out w)) { w.Put(); w.Invalidate(); Select1(w); } }
         void Toggle(HudItem i, bool on)
         {
-            HudWindow w; if (win.TryGetValue(i.Id, out w)) { if (on) return; win.Remove(i.Id); if (sel == w) sel = null; w.Dispose(); return; } if (!on) return;
-            w = new HudWindow(i, cfg.Hud[i.Id], true, cfg.HudAlpha / 100.0); win[i.Id] = w; w.TopMost = true; w.Set(sample); w.Picked += Select1; w.Resized += delegate(HudWindow x, int by) { Size1(x.Item, by); }; w.Snap = Snap; w.Dropped += delegate { if (gx >= 0 || gy >= 0) { gx = gy = -1; Invalidate(); } }; w.Show(this); w.Put(); if (bar.Visible) bar.BringToFront();
+            HudWindow w; if (win.TryGetValue(i.Id, out w)) { if (on) return; win.Remove(i.Id); if (sel == w) Pick(null); w.Dispose(); return; } if (!on) return;
+            w = new HudWindow(i, cfg.Hud[i.Id], true, cfg.Hud[i.Id].Cover(cfg)); win[i.Id] = w; w.TopMost = true; w.Set(sample); w.Picked += Pick; w.Resized += delegate(HudWindow x, int by) { Size1(x, x.Pos.Size + by); Pick(x); }; w.Stretched += delegate { Refill(); }; w.Snap = Snap; w.Dropped += delegate { Near(); if (gx >= 0 || gy >= 0) { gx = gy = -1; Invalidate(); } }; w.Show(this); w.Put(); if (bar.Visible) bar.BringToFront();
         }
         static Point Inside(Form w, Point p) { var s = Screen.PrimaryScreen.Bounds; return new Point(Math.Max(s.X, Math.Min(s.Right - w.Width, p.X)), Math.Max(s.Y, Math.Min(s.Bottom - w.Height, p.Y))); }
         // Prichytavani: nejdriv okraje a stred obrazovky a ostatnich prvku, pak mrizka. line = kudy vest pomocnou caru.
@@ -334,11 +387,11 @@ namespace Mektos
         }
         Point Snap(HudWindow w, Point p)
         {
-            var s = Screen.PrimaryScreen.Bounds; int lx = -1, ly = -1;
-            if (cfg.Opt["hudsnap"])
+            var s = Screen.PrimaryScreen.Bounds; int lx = -1, ly = -1, f = w.Pos.Snap;
+            if (cfg.Opt["hudsnap"] && (f & 8) == 0)
             {
-                var mx = new List<int> { 0, s.Width / 2, s.Width }; var my = new List<int> { 0, s.Height / 2, s.Height }; foreach (var o in win.Values) if (o != w) { mx.Add(o.Left - s.X); mx.Add(o.Left - s.X + o.Width / 2); mx.Add(o.Right - s.X); my.Add(o.Top - s.Y); my.Add(o.Top - s.Y + o.Height / 2); my.Add(o.Bottom - s.Y); }
-                int g = cfg.Opt["hudgrid"] ? cfg.HudGrid : 0; p = new Point(s.X + Stick(p.X - s.X, w.Width, mx.ToArray(), g, 7, out lx), s.Y + Stick(p.Y - s.Y, w.Height, my.ToArray(), g, 7, out ly));
+                var mx = new List<int>(); var my = new List<int>(); if ((f & 1) != 0) { mx.AddRange(new[] { 0, s.Width / 2, s.Width }); my.AddRange(new[] { 0, s.Height / 2, s.Height }); } if ((f & 2) != 0) foreach (var o in win.Values) if (o != w) { mx.AddRange(new[] { o.Left - s.X, o.Left - s.X + o.Width / 2, o.Right - s.X }); my.AddRange(new[] { o.Top - s.Y, o.Top - s.Y + o.Height / 2, o.Bottom - s.Y }); }
+                int g = cfg.Opt["hudgrid"] && (f & 4) != 0 ? cfg.HudGrid : 0; p = new Point(s.X + Stick(p.X - s.X, w.Width, mx.ToArray(), g, 7, out lx), s.Y + Stick(p.Y - s.Y, w.Height, my.ToArray(), g, 7, out ly));
             }
             if (lx != gx || ly != gy) { gx = lx; gy = ly; Invalidate(); } return Inside(w, p);
         }

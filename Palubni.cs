@@ -849,7 +849,7 @@ tick();setInterval(tick,500);</script></body></html>";
             "#", "Okolí a úkoly", "armin", "Zóna příměří", "crime", "CrimeStat", "objective", "Splněný úkol", "refinery", "Hotová rafinerie a další časovače",
             "#", "Kontrolky a zvuky", "shieldled", "Štíty dole: blikají všechny kontrolky", "hullled", "Poškozený trup: bliká kontrolka L", "warnled", "N problikne oranžově při varování", "lockled", "N bliká červeně při zaměření", "cockpit", "Zvuky kokpitu při cvaknutí páčkou", "diary", "Lodní deník do souboru denik.csv",
             "#", "Druhá obrazovka", "webpips", "Ovládání energie (pipy) z tabletu",
-            "#", "Overlay přes hru", "qtime", "Kvantový skok", "board", "Časovače", "boardex", "V Pyru i odpočet hangáru", "hudalt", "Výška a klesání", "hudair", "Dusíš se bez helmy", "hudinj", "Zranění a postihy", "huddest", "Co je v cíli skoku", "hudcon", "Sledovaný kontrakt", "hudled", "Kontrolky jako na panelu",
+            "#", "Overlay přes hru", "qtime", "Kvantový skok", "board", "Časovače", "boardex", "V Pyru i odpočet hangáru", "hudalt", "Výška a klesání", "hudair", "Dusíš se bez helmy", "hudinj", "Zranění a postihy", "huddest", "Co je v cíli skoku", "hudcon", "Sledovaný kontrakt", "huddeals", "Přijaté kontrakty", "hudhunt", "Lov blueprintů", "huddeath", "Místo poslední smrti (20 minut)", "hudled", "Kontrolky jako na panelu",
             "#", "Program", "gamelog", "Číst log hry (odhlášení, blueprinty)", "splash", "Úvodní animace" };
         // tykaji se jen Switch Panelu
         public static readonly string[] PanelOnly = { "gear", "qled", "shieldled", "hullled", "warnled", "lockled", "cockpit" };

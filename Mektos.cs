@@ -17,7 +17,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("MEKTOS")]
 [assembly: System.Reflection.AssemblyProduct("MEKTOS")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.7.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.8.0.0")]
 [assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
 
 namespace Mektos
@@ -193,7 +193,7 @@ TAXI_OFF=v_salvage_focus_fracture
         public string VoiceName = "Emma", TalkKey = "", MicName = ""; public int VoiceWait = 2, Duck = 45; // "" = hlas z Windows, zadne tlacitko, vychozi mikrofon
         public string GameDir = ""; // slozka user\client\0 ve hre
         public bool On(string id) { bool b; return !Opt.TryGetValue(Features.Of(id), out b) || b; }
-        public Settings() { for (int i = 0; i < Features.List.Length; i += 2) if (Features.List[i] != "#") Opt[Features.List[i]] = true; Opt["hudled"] = Opt["hudcon"] = false; for (int i = 0; i < Callouts.Phrases.Length; i += 2) Say[Callouts.Phrases[i]] = Callouts.Phrases[i + 1]; }
+        public Settings() { for (int i = 0; i < Features.List.Length; i += 2) if (Features.List[i] != "#") Opt[Features.List[i]] = true; Opt["hudled"] = Opt["hudcon"] = Opt["huddeals"] = Opt["hudhunt"] = false; for (int i = 0; i < Callouts.Phrases.Length; i += 2) Say[Callouts.Phrases[i]] = Callouts.Phrases[i + 1]; }
         public int Leds = 0; // 0 plny jas, 1 tlumeny, 2 nejslabsi, 3 vypnuto
         public bool OnlyInGame = true;
         public string Process = "StarCitizen";
@@ -214,7 +214,7 @@ TAXI_OFF=v_salvage_focus_fracture
             sb.AppendLine("sound=" + Sound);
             sb.AppendLine("leds=" + Leds);
             sb.AppendLine("volume=" + Volume); if (TimeAt != Point.Empty) sb.AppendLine("timeat=" + TimeAt.X + "," + TimeAt.Y); if (BoardAt != Point.Empty) sb.AppendLine("boardat=" + BoardAt.X + "," + BoardAt.Y);
-            sb.AppendLine("hudalpha=" + HudAlpha); sb.AppendLine("hudgrid=" + HudGrid); var ic = System.Globalization.CultureInfo.InvariantCulture; foreach (var h in Hud) sb.AppendLine("hud." + h.Key + "=" + h.Value.X.ToString("0.00000", ic) + ";" + h.Value.Y.ToString("0.00000", ic) + ";" + h.Value.Size);
+            sb.AppendLine("hudalpha=" + HudAlpha); sb.AppendLine("hudgrid=" + HudGrid); var ic = System.Globalization.CultureInfo.InvariantCulture; foreach (var h in Hud) sb.AppendLine("hud." + h.Key + "=" + h.Value.X.ToString("0.00000", ic) + ";" + h.Value.Y.ToString("0.00000", ic) + ";" + h.Value.Size + ";" + h.Value.Alpha + ";" + h.Value.Snap);
             sb.AppendLine("voice=" + Voice);
             sb.AppendLine("voicename=" + VoiceName); sb.AppendLine("voicewait=" + VoiceWait); sb.AppendLine("duck=" + Duck); sb.AppendLine("talkkey=" + TalkKey); sb.AppendLine("mic=" + MicName);
             if (GameDir != "") sb.AppendLine("gamedir=" + GameDir);
@@ -247,7 +247,8 @@ TAXI_OFF=v_salvage_focus_fracture
                 else if (k.StartsWith("hud."))
                 {
                     var q = v.Split(new[] { ';' }); double hx, hy; int hs; var ic = System.Globalization.CultureInfo.InvariantCulture; var fl = System.Globalization.NumberStyles.Float;
-                    if (q.Length == 3 && double.TryParse(q[0], fl, ic, out hx) && double.TryParse(q[1], fl, ic, out hy) && int.TryParse(q[2], out hs) && hx >= 0 && hx <= 1 && hy >= 0 && hy <= 1) s.Hud[k.Substring(4)] = new HudPos { X = hx, Y = hy, Size = Math.Max(50, Math.Min(250, hs)) };
+                    if (q.Length >= 3 && double.TryParse(q[0], fl, ic, out hx) && double.TryParse(q[1], fl, ic, out hy) && int.TryParse(q[2], out hs) && hx >= 0 && hx <= 1 && hy >= 0 && hy <= 1) s.Hud[k.Substring(4)] = new HudPos { X = hx, Y = hy, Size = Math.Max(50, Math.Min(250, hs)) };
+                    int ha, hn; if (q.Length == 5 && s.Hud.ContainsKey(k.Substring(4)) && int.TryParse(q[3], out ha) && int.TryParse(q[4], out hn)) { s.Hud[k.Substring(4)].Alpha = ha <= 0 ? 0 : Math.Max(30, Math.Min(100, ha)); s.Hud[k.Substring(4)].Snap = hn & 15; }
                 }
                 else if (k == "gamedir") s.GameDir = v;
                 else if (k == "voicename") s.VoiceName = v; else if (k == "talkkey") s.TalkKey = v; else if (k == "mic") s.MicName = v;
@@ -1727,7 +1728,7 @@ TAXI_OFF=v_salvage_focus_fracture
             if (!fill) secPanel.Height = Section.Head; if (secLog.Dock != DockStyle.Fill) secLog.Height = h;
             work.Controls.SetChildIndex(fill ? secPanel : secLog, 0); work.Controls.SetChildIndex(fill ? secLog : secPanel, 1); ResumeLayout(true);
         }
-        readonly System.Windows.Forms.Panel work = new System.Windows.Forms.Panel(); Control[] pages; HomeView home; static readonly string[] pageNames = { "Domov", "Nastavení a panel", "Komodity", "Blueprinty" }; readonly Button[] pageButtons = new Button[4];
+        readonly System.Windows.Forms.Panel work = new System.Windows.Forms.Panel(); Control[] pages; HomeView home; static readonly string[] pageNames = { "Domov", "Nastavení a panel", "Kontrakty", "Blueprinty", "Komodity" }; readonly Button[] pageButtons = new Button[5]; readonly Hunt hunt = new Hunt(Path.Combine(Program.DataDir, "lov.txt")); readonly Deaths deaths = new Deaths(Path.Combine(Program.DataDir, "smrti.txt"));
         readonly GameLog glog = new GameLog(Path.Combine(Program.DataDir, "hra.txt"));
         void ShowPage(int n)
         {
@@ -1741,9 +1742,9 @@ TAXI_OFF=v_salvage_focus_fracture
             home.Card.Click += delegate { PrintCard(); };
             home.Ref.Click += delegate { int m = Timers.Minutes(home.Time1.Text); if (m == 0) { MessageBox.Show(this, "Dobu napiš jako hodiny:minuty, třeba 1:30, nebo jen minuty.", Program.Title); return; } av.Refinery.Add(home.Name1.Text, m, DateTime.UtcNow); home.Invalidate(); };
             home.Sync.Click += delegate { if (av.Hangar.Mine) av.Hangar.Reset(); else if (MessageBox.Show(this, "Zezelenalo právě teď poslední světlo a hangár se otevřel? Odpočet se srovná podle tohoto okamžiku.", Program.Title, MessageBoxButtons.YesNo) == DialogResult.Yes) av.Hangar.Sync(DateTime.UtcNow); home.Invalidate(); };
-            home.Place.Click += delegate { EditOverlay(); }; overlay = new Overlay(cfg); av.Died += delegate { lock (glog) glog.Hurt.Clear(); };
+            home.Place.Click += delegate { EditOverlay(); }; overlay = new Overlay(cfg); av.Died += delegate { lock (glog) glog.Hurt.Clear(); var dd = deaths.Add(av.Now, DateTime.UtcNow); if (dd != null) Note("Smrt: " + (dd.Place == "" ? "místo neznámé" : dd.Place) + ", " + dd.What); };
             av.Hangar.Load(); var since = glog.Closed;
-            glog.News += delegate(string k, GameLog.Item x) { Ui(delegate { if (k == "bp") Note("Nový blueprint: " + x.Name); else if (cfg.On("refinery")) { Note("Hra hlásí hotovou rafinerii: " + x.Name); if (cfg.Sound) Sound.Ding(); } }); };
+            glog.News += delegate(string k, GameLog.Item x) { Ui(delegate { if (k == "bp") Note((hunt.Done(x.Name) ? "ULOVENO, nový blueprint: " : "Nový blueprint: ") + x.Name); else if (cfg.On("refinery")) { Note("Hra hlásí hotovou rafinerii: " + x.Name); if (cfg.Sound) Sound.Ding(); } }); };
             // seznam se sklada az po precteni logu; pri uplne prvnim spusteni neni s cim porovnavat
             glog.Ready = delegate { Ui(delegate { if (since == DateTime.MinValue) return; lock (glog) { foreach (var x in glog.Refined) if (x.At > since) home.Away.Add("Hotová rafinerie: " + x.Name + ", " + When.Day(x.At, DateTime.UtcNow)); foreach (var x in glog.Prints) if (x.At > since) home.Away.Add("Nový blueprint: " + x.Name); } home.Invalidate(); }); };
             Load += delegate
@@ -1754,7 +1755,7 @@ TAXI_OFF=v_salvage_focus_fracture
             FormClosing += delegate { glog.Save(DateTime.UtcNow); worlds.Save(); overlay.Close(); };
         }
         // jednou za vterinu: domovska obrazovka a okenko pres hru
-        void ShowBoard() { var now = DateTime.UtcNow; glog.See(av.Now, now); worlds.See(av.Now, now); if (cfg.On("huddest") && av.Now.InGame) places.Load(now); if (home.Visible) home.Invalidate(); }
+        void ShowBoard() { var now = DateTime.UtcNow; glog.See(av.Now, now); glog.Match(av.Now.Contract, av.Now.ContractId); deaths.See(av.Now, now); worlds.See(av.Now, now); if (cfg.On("huddest") && av.Now.InGame) places.Load(now); if (home.Visible) home.Invalidate(); }
         Overlay overlay; OverlayEditor editor; readonly Air air = new Air(); readonly Worlds worlds = new Worlds(Path.Combine(Program.DataDir, "svety.txt")); readonly Places places = new Places(); readonly Missions missions = new Missions(); int ledHud; double altWas = double.NaN, climb; DateTime altAt; string destWas = ""; List<string[]> destLines = new List<string[]>(); DateTime destAt;
         void EditOverlay()
         {
@@ -1772,7 +1773,10 @@ TAXI_OFF=v_salvage_focus_fracture
             double dt = (now - altAt).TotalSeconds, high = double.IsNaN(s.Alt) ? s.Radar : s.Alt; if (dt >= 0.2) { climb = double.IsNaN(high) || double.IsNaN(altWas) || dt > 2 ? 0 : climb * 0.5 + (high - altWas) / dt * 0.5; altWas = high; altAt = now; }
             if (s.Ship && !s.Landed && s.Q != 4 && s.Radar > 0 && s.Radar < 100000 && !(s.Radar > 30000 && double.IsNaN(s.Alt))) { d.Alt = true; d.Height = s.Radar; d.Climb = double.IsNaN(s.Vsi) || s.Vsi == 0 ? climb : Math.Abs(climb) > 1 ? Math.Abs(s.Vsi) * Math.Sign(climb) : s.Vsi; d.Sea = double.IsNaN(s.Alt) ? "" : "od moře " + (s.Alt >= 10000 ? (s.Alt / 1000).ToString("0.0") + " km" : s.Alt.ToString("N0") + " m"); d.Danger = av.Voice.Falling; }
             lock (glog) foreach (var x in glog.Hurt) d.Hurt.Add(new[] { x.Key, "T" + x.Value, Injury.Effect(x.Key, x.Value) + " · " + Injury.Bed(x.Value) });
-            if (s.Contract != "") { if (cfg.On("hudcon")) { var mi = missions.Get(s.ContractId, now); if (mi != null) { var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase); lock (glog) foreach (var x in glog.Prints) own.Add(x.Name); d.CLines = Missions.Lines(mi, own); } } d.Contract = s.Contract; d.Giver = s.Giver; d.Goal = s.Objective; d.Count = s.ObjTotal > 0 ? s.ObjDone + " / " + s.ObjTotal : ""; if (s.EndsAt > 0) { double left = s.EndsAt / 1000.0 - (now - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds; if (left > 0 && left < 864000) d.Ends = "zbývá " + JumpTime.Clock(left); } }
+            if (cfg.On("huddeals")) { var dl = new List<GameLog.Deal>(); lock (glog) foreach (var x in glog.Deals) if (x.State == "") dl.Add(x.Copy()); foreach (var x in dl) { var mi = missions.Get(x.Def, now); var hot = mi == null ? new List<string>() : hunt.Among(mi.Prints); d.Deals.Add(new[] { x.Title, x.Goal, hot.Count > 0 ? "★ " + string.Join(", ", hot.ToArray()) : mi == null ? "" : mi.Money + (mi.Money != "" && mi.Rep != "" ? ", " : "") + mi.Rep }); } }
+            if (cfg.On("hudhunt")) lock (hunt.All) foreach (var x in hunt.All) { var ml = new List<string>(); foreach (var m in x.Mats) if (!m.Got) ml.Add(m.Text); d.HuntL.Add(new[] { x.Name, ml.Count == 0 ? "materiál máš" : string.Join(", ", ml.ToArray()) }); }
+            var ld = deaths.Last; if (ld != null && s.InGame && (now - ld.At).TotalMinutes < 20) { string pl = ld.Place; if (pl.StartsWith("Pyro System › ") || pl.StartsWith("Stanton System › ") || pl.StartsWith("Nyx System › ")) pl = pl.Substring(pl.IndexOf('›') + 2); d.Death = new[] { pl == "" ? "místo neznámé" : pl, Deaths.Ago((now - ld.At).TotalSeconds) + ", " + ld.What }; }
+            if (s.Contract != "") { if (cfg.On("hudcon")) { var mi = missions.Get(s.ContractId, now); if (mi != null) { var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase); lock (glog) foreach (var x in glog.Prints) own.Add(x.Name); d.CLines = Missions.Lines(mi, own, hunt); } } d.Contract = s.Contract; d.Giver = s.Giver; d.Goal = s.Objective; d.Count = s.ObjTotal > 0 ? s.ObjDone + " / " + s.ObjTotal : ""; if (s.EndsAt > 0) { double left = s.EndsAt / 1000.0 - (now - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds; if (left > 0 && left < 864000) d.Ends = "zbývá " + JumpTime.Clock(left); } }
             if (s.Ship && s.Dest != "" && (s.Q == 3 || s.Q == 4)) { d.DName = s.Dest; if (s.Dest != destWas || (now - destAt).TotalSeconds > 20) { destWas = s.Dest; destAt = now; destLines = About(s.Dest); } d.DLines = destLines; }
             bool win = Path.DirectorySeparatorChar == '\\', front = win && string.Equals(Native.ForegroundProcess(), cfg.Process, StringComparison.OrdinalIgnoreCase); overlay.Show(d, win && (front || glog.Running && HudWindow.OtherMonitor()));
         }
@@ -1924,7 +1928,7 @@ var mn = new ContextMenuStrip();
 
             log.Dock = DockStyle.Fill; log.IntegralHeight = false; secLog.Body.Controls.Add(log); secPanel.Body.Controls.Add(grid); secPanel.Body.Controls.Add(top);
             foreach (var c in new Control[] { secPanel, secLog, secPic, tools, snd, conn }) work.Controls.Add(c);
-            pages = new Control[] { home = new HomeView(av, glog, av.Hangar), work, new GoodsPage(), new BluePage(glog) }; var tabs = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = 36 };
+            pages = new Control[] { home = new HomeView(av, glog, av.Hangar), work, new DealsPage(glog, missions, hunt), new BluePage(glog, hunt, missions), new GoodsPage() }; home.Deaths = deaths; var tabs = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = 36 };
             for (int i = 0; i < pages.Length; i++) { int k = i; pages[i].Dock = DockStyle.Fill; pages[i].Visible = i == 0; Controls.Add(pages[i]); var b = new Button { Text = pageNames[i] }; b.SetBounds(12 + i * 152, 2, 146, 28); b.Click += delegate { ShowPage(k); }; tabs.Controls.Add(b); pageButtons[i] = b; }
             Controls.Add(tabs); Controls.Add(bar); WireHome();
             var foot = new Label { Dock = DockStyle.Bottom, Height = 22, Text = "verze " + Updater.Mine.ToString(3) + "   ·   vytvořil M3CT0S", TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 10, 0) }; Controls.Add(foot);
@@ -2354,8 +2358,23 @@ var mn = new ContextMenuStrip();
             bool ok = want == got; if (!ok) fails++;
             Console.WriteLine((ok ? "OK   " : "FAIL ") + name + (ok ? "" : ": cekano [" + want + "] dostal [" + got + "]"));
         }
+        static void SelfHunt(Func<double, DateTime> at)
+        {
+            var g = new GameLog(null); int sec = 10; Func<string, string> ts = delegate(string x) { return "<2026-12-27T09:22:" + (sec++).ToString("00") + ".000Z> [Notice] " + x; }; Func<string, string, string> nt = delegate(string t, string id) { return ts("<SHUDEvent_OnNotification> Added notification \"" + t + ": \" [1] to queue. New queue size: 1, MissionId: [" + id + "], ObjectiveId: []"); };
+            Func<string> st = delegate { string o = ""; foreach (var x in g.Deals) o += x.Title + "/" + x.Goal + "/" + x.Def + "/" + x.State + " "; return o.Trim(); };
+            g.Line(ts("<Join PU> x")); g.Line(nt("Contract Accepted:  Repair Location", "a1")); g.Line(nt("Contract Accepted:  Danger: Weapons", "b2")); g.Line(nt("New Objective: Go to ~mission(Location|Name) now", "a1")); g.Line(ts("<CLocalMissionPhaseMarker::CreateMarker> Creating objective marker: missionId [b2], generator name [X], contract [Y], contractDefinitionId[d-9], objectiveId [q]")); Eq("kontrakty: prijate", "Repair Location/Go to … now// Danger: Weapons//d-9/", st());
+            g.Line(ts("<MissionEnded> Received MissionEnded push message for: mission_id a1 - mission_state MISSION_STATE_COMPLETED [Team]")); g.Line(ts("<Join PU> x")); Eq("kontrakty: po pripojeni", "COMPLETED LOST", g.Deals[0].State + " " + g.Deals[1].State); g.Line(nt("Contract Accepted:  Danger: Weapons", "b2")); Eq("kontrakty: znovu ohlaseny", "2 []", g.Deals.Count + " [" + g.Deals[1].State + "]");
+            string f = Path.GetTempFileName(); File.WriteAllText(f, "soubor\tstary.log\n"); var g2 = new GameLog(f); g2.Line(ts("<Join PU> x")); g2.Line(nt("Contract Accepted:  A", "z")); g2.Save(at(0)); g2 = new GameLog(f); Eq("kontrakty: ulozeni", "A True", g2.Deals[0].Title + " " + (g2.Deals[0].State == "")); File.Delete(f);
+            f = Path.GetTempFileName(); File.Delete(f); var h = new Hunt(f); var b = new Blue.B { Name = "Fridan", Uuid = "u" }; b.Mats.Add(new Hunt.Mat { Name = "Agricium", Scu = 0.5 }); b.Mats.Add(new Hunt.Mat { Name = "Hadanite", Count = 7 }); var b2 = new Blue.B { Name = "Tepilo" }; b2.Mats.Add(new Hunt.Mat { Name = "Agricium", Scu = 1 }); h.Toggle(b); h.Toggle(b2); h.All[0].Mats[1].Got = true; h.Save(); h = new Hunt(f); Eq("lov", "2|Agricium 1.5 SCU|Fridan|True 1", h.All.Count + "|" + h.Left().Replace(',', '.') + "|" + string.Join(",", h.Among(new[] { "X", "fridan", "Y" }).ToArray()).Replace("fridan", "Fridan") + "|" + h.Done("FRIDAN") + " " + h.All.Count); File.Delete(f);
+            var sr = Sources.Read("{\"data\":{\"unlocking_missions\":[{\"title\":\"Protect ~mission(Objects)\",\"chance\":0.5,\"web_url\":\"https://x/missions/6c4b94f2-3b43-4e0a-9be5-93186e0a957e\"},{\"title\":\"Protect ~mission(Other)\",\"chance\":1,\"web_url\":\"\"}]}}"); Eq("lov: mise", "1 Protect … 2 1 6c4b94f2", sr.Count + " " + sr[0].Title + " " + sr[0].Count + " " + sr[0].Chance + " " + sr[0].Id.Substring(0, 8));
+            var dt = new Deaths(null); for (int i = 0; i < 5; i++) dt.See(new Snap { InGame = true, Health = 1, Place = i < 4 ? "Pyro › Bloom" : "Klinika" }, at(i * 3)); dt.Add(new Snap { Contract = "K" }, at(12.5)); dt.Add(new Snap(), at(13)); Eq("smrt", "1 Pyro › Bloom pěšky K", dt.All.Count + " " + dt.Last.Place + " " + dt.Last.What + " " + dt.Last.Contract);
+            Eq("overlay: tazeni za okraj", "150 125 50 250 120", HudWindow.Stretch(100, new Size(200, 80), 2, 100, 0) + " " + HudWindow.Stretch(100, new Size(200, 80), 8, 0, 20) + " " + HudWindow.Stretch(100, new Size(200, 80), 1, 190, 0) + " " + HudWindow.Stretch(100, new Size(200, 80), 2, 900, 0) + " " + HudWindow.Stretch(100, new Size(200, 80), 5, -40, 0));
+            var bs = OverlayEditor.Beside(new Rectangle(1700, 900, 200, 80), new Size(280, 280), new Rectangle(0, 0, 1920, 1080), new Rectangle(800, 300, 280, 400)); Eq("overlay: nastaveni vedle prvku", "1408 792", bs.X + " " + bs.Y);
+            var c = new Settings(); c.Hud["q"] = new HudPos { X = .1, Y = .2, Size = 90, Alpha = 55, Snap = 13 }; f = Path.GetTempFileName(); c.Save(f); c = Settings.Load(f); File.Delete(f); Eq("overlay: nastaveni prvku", "55 13", c.Hud["q"].Alpha + " " + c.Hud["q"].Snap);
+        }
         static void SelfOverlay(Func<double, DateTime> at)
         {
+            SelfHunt(at);
             var a = new Air(); string o = ""; Action<double, double, bool?, double, bool, bool> go = delegate(double from, double to, bool? br, double ox, bool off, bool seat) { for (double t = from; t < to; t += 0.2) a.Tick(new Snap { Actor = true, InGame = true, Health = 1, Breath = br, Seated = seat, Oxygen = ox < 0 ? 1 + ox * (t - from) : ox }, off, at(t)); o += a.Alarm ? "A" : "-"; };
             go(0, 5, true, 1, true, false); go(5, 5.5, false, 1, true, false); go(5.5, 7, false, 1, true, false); go(7, 11, false, 1, false, false); go(11, 15, false, 1, true, true); go(15, 20, false, -0.03, false, false); go(20, 21, true, 0.8, false, false); go(21, 22, null, 0.5, true, false); Eq("vzduch", "--A--A--", o);
             var g = new GameLog(null); string n = "<2026-12-27T10:01:43.539Z> [Notice] <SHUDEvent_OnNotification> Added notification \"", at1 = "<2026-12-27T10:13:33.788Z> [Notice] <AttachmentReceived> Player[X] Attachment[kap_combat_light_helmet_01_01_15_1, kap, 1] Status[persistent] Port[";

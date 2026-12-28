@@ -117,10 +117,11 @@ namespace Mektos
         public GameLog(string state)
         {
             path = state; if (path == null || !File.Exists(path)) return;
-            foreach (var x in File.ReadAllLines(path, Encoding.UTF8))
+            var lines = File.ReadAllLines(path, Encoding.UTF8); bool v2 = Array.IndexOf(lines, "verze\t2") >= 0; // starsi zaznam neznal kontrakty, logy se jednou projdou znovu
+            foreach (var x in lines)
             {
-                var f = x.Split(new[] { '\t' }); long t = 0; if (f.Length > 1) long.TryParse(f[1], out t); if (t < 0 || t > DateTime.MaxValue.Ticks) continue; var at = new DateTime(t, DateTimeKind.Utc);
-                if (f[0] == "soubor" && f.Length == 2) done.Add(f[1]); else if (f.Length < 3) { if (f[0] == "zavreno") Closed = at; }
+                var f = x.Split(new[] { '\t' }); long t = 0; if (f[0] == "verze") continue; if (f[0] == "kon" && f.Length == 8) { long e; if (long.TryParse(f[1], out t) && long.TryParse(f[7], out e) && t >= 0 && e >= 0 && t < DateTime.MaxValue.Ticks && e < DateTime.MaxValue.Ticks) Deals.Add(new Deal { At = new DateTime(t, DateTimeKind.Utc), Id = f[2], Title = f[3], Def = f[4], Goal = f[5], State = f[6], End = new DateTime(e, DateTimeKind.Utc) }); continue; } if (f.Length > 1) long.TryParse(f[1], out t); if (t < 0 || t > DateTime.MaxValue.Ticks) continue; var at = new DateTime(t, DateTimeKind.Utc);
+                if (f[0] == "soubor" && f.Length == 2) { if (v2) done.Add(f[1]); } else if (f.Length < 3) { if (f[0] == "zavreno") Closed = at; }
                 else if (f[0] == "bp") Prints.Add(new Item { Name = f[2], At = at }); else if (f[0] == "raf") Refined.Add(new Item { Name = f[2], At = at });
                 else if (f[0] == "stanice") { Station = f[2]; StationAt = at; } else if (f[0] == "misto") { Place = f[2]; PlaceAt = at; }
                 else if (f[0] == "konec" && f.Length == 4) { ExitAt = at; ExitKind = f[2]; ExitWhy = f[3]; }
@@ -132,6 +133,7 @@ namespace Mektos
             lock (this)
             {
                 Func<string, string> c = delegate(string x) { return x.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' '); };
+                o.Add("verze\t2"); foreach (var d in Deals) o.Add("kon\t" + d.At.Ticks + "\t" + d.Id + "\t" + c(d.Title) + "\t" + d.Def + "\t" + c(d.Goal) + "\t" + d.State + "\t" + d.End.Ticks);
                 foreach (var d in done) o.Add("soubor\t" + d); foreach (var p in Prints) o.Add("bp\t" + p.At.Ticks + "\t" + c(p.Name)); foreach (var p in Refined) o.Add("raf\t" + p.At.Ticks + "\t" + c(p.Name));
                 if (Station != "") o.Add("stanice\t" + StationAt.Ticks + "\t" + c(Station)); if (Place != "") o.Add("misto\t" + PlaceAt.Ticks + "\t" + c(Place)); if (ExitKind != "") o.Add("konec\t" + ExitAt.Ticks + "\t" + ExitKind + "\t" + c(ExitWhy));
                 o.Add("zavreno\t" + now.Ticks); dirty = false;
@@ -140,11 +142,23 @@ namespace Mektos
         }
         static string Between(string l, string a, string b) { int i = l.IndexOf(a, StringComparison.Ordinal); if (i < 0) return ""; i += a.Length; int j = l.IndexOf(b, i, StringComparison.Ordinal); return j < 0 ? "" : l.Substring(i, j - i); }
         static bool Stamp(string l, out DateTime t) { t = DateTime.MinValue; return l.Length > 25 && l[0] == '<' && l[1] == '2' && DateTime.TryParseExact(l.Substring(1, 19), "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out t); }
+        public class Deal { public string Id, Title, Def = "", Goal = "", State = ""; public DateTime At, End; public Deal Copy() { return (Deal)MemberwiseClone(); } }
+        public readonly List<Deal> Deals = new List<Deal>(); // State "" = aktivni
+        Deal Of(string id) { return Deals.Find(x => x.Id == id); }
+        public void Forget(string id) { lock (this) { Deals.RemoveAll(x => x.Id == id); dirty = true; } }
+        // telemetrie zna druh sledovaneho kontraktu, i kdyz ho log nezminil
+        public void Match(string title, string def) { if (title == "" || def == "") return; lock (this) { var d = Deals.Find(x => x.State == "" && x.Def == "" && x.Title == title); if (d != null) { d.Def = def; dirty = true; } } }
+        void Finish1(string id, string state, DateTime t) { lock (this) { var d = Of(id); if (d == null || d.State != "" && d.State != "LOST") return; d.State = state; d.End = t; dirty = true; var old = Deals.FindAll(x => x.State != ""); if (old.Count > 60) { old.Sort((a, b) => a.End.CompareTo(b.End)); Deals.Remove(old[0]); } } }
         public void Begin() { inPu = false; HelmetOff = false; lock (this) Hurt.Clear(); }
         public void Line(string l)
         {
             DateTime t; if (!Stamp(l, out t)) return; last = t;
-            if (l.IndexOf("<Join PU>", StringComparison.Ordinal) >= 0) { inPu = true; return; }
+            if (l.IndexOf("<Join PU>", StringComparison.Ordinal) >= 0) {
+                // po pripojeni hra znovu vypise kontrakty, ktere hrac porad ma; ostatni mezitim zanikly
+                inPu = true; lock (this) foreach (var x in Deals) if (x.State == "") { x.State = "LOST"; x.End = t; } return;
+            }
+            if (l.IndexOf("<MissionEnded>", StringComparison.Ordinal) >= 0) { Finish1(Between(l, "mission_id ", " "), Between(l + " ", "MISSION_STATE_", " "), t); return; }
+            if (l.IndexOf("::CreateMarker>", StringComparison.Ordinal) >= 0) { string mi = Between(l, "missionId [", "]"), df = Between(l, "contractDefinitionId[", "]"); if (df != "") lock (this) { var x = Of(mi); if (x != null && x.Def != df) { x.Def = df; dirty = true; } } return; }
             if (l.IndexOf("<Channel Disconnected>", StringComparison.Ordinal) >= 0)
             {
                 if (!inPu || Between(l, "gamerules=\"", "\"") != "SC_Default" || l.IndexOf("eCVS_InGame", StringComparison.Ordinal) < 0) return;
@@ -159,6 +173,10 @@ namespace Mektos
                 if (port == "Armor_Helmet") HelmetOff = false; else if (it.IndexOf("_helmet", StringComparison.OrdinalIgnoreCase) >= 0 && (port == "helmethook_attach" || port.StartsWith("weapon_attach_hand"))) HelmetOff = true; return;
             }
             int a = l.IndexOf("Added notification \"", StringComparison.Ordinal); if (a < 0) return; if (l.IndexOf("Medical Bed: The bed has restored", a, StringComparison.Ordinal) > 0) { lock (this) Hurt.Clear(); return; } int b = l.IndexOf(": \" [", a, StringComparison.Ordinal); if (b < 0) return; string n = l.Substring(a + 20, b - a - 20);
+            string ms = Between(l, "MissionId: [", "]");
+            if (n.StartsWith("Contract Accepted:")) { lock (this) { var x = Of(ms); if (x == null) Deals.Add(x = new Deal { Id = ms, At = t }); x.Title = n.Substring(18).Trim(); x.State = ""; dirty = true; } return; }
+            if (n.StartsWith("Contract Complete:")) { Finish1(ms, "COMPLETED", t); return; } if (n.StartsWith("Contract Failed:")) { Finish1(ms, "FAILED", t); return; } if (n.StartsWith("Contract Withdrawn:")) { Finish1(ms, "WITHDRAWN", t); return; }
+            if (n.StartsWith("New Objective:")) { lock (this) { var x = Of(ms); if (x != null) { x.Goal = Sources.Clean(n.Substring(14)); dirty = true; } } return; }
             var im = hurt.Match(n); if (im.Success) { lock (this) Hurt[Injury.Limb(im.Groups[1].Value)] = int.Parse(im.Groups[2].Value); return; } if (n.StartsWith("Received Blueprint: ")) Add(Prints, "bp", n.Substring(20), t); else if (n.StartsWith("A Refinery Work Order has been Completed at ")) Add(Refined, "raf", n.Substring(44), t);
         }
         static readonly Regex hurt = new Regex("^\\w+ Injury Detected - (.+?) - Tier ([1-3])");
@@ -279,7 +297,7 @@ namespace Mektos
     // ---------- Domovska obrazovka ----------
     class HomeView : System.Windows.Forms.Panel
     {
-        readonly Avionics av; readonly GameLog log; readonly Hangar hangar; public readonly List<string> Away = new List<string>(); readonly Font h1 = new Font("Segoe UI", 9f, FontStyle.Bold), big = new Font("Segoe UI", 13f, FontStyle.Bold), huge = new Font("Segoe UI", 22f, FontStyle.Bold), txt = new Font("Segoe UI", 9.5f);
+        readonly Avionics av; readonly GameLog log; readonly Hangar hangar; public readonly List<string> Away = new List<string>(); public Deaths Deaths; readonly Font h1 = new Font("Segoe UI", 9f, FontStyle.Bold), big = new Font("Segoe UI", 13f, FontStyle.Bold), huge = new Font("Segoe UI", 22f, FontStyle.Bold), txt = new Font("Segoe UI", 9.5f);
         public readonly Button Card = new Button { Text = "+ Tisk karty (30 min)" }, Ref = new Button { Text = "+ Rafinerie" }, Sync = new Button { Text = "Hangár se právě otevřel" }, Place = new Button { Text = "Upravit overlay…" }; public readonly TextBox Name1 = new TextBox { Text = "Stileron" }, Time1 = new TextBox { Text = "1:30" };
         readonly List<KeyValuePair<Rectangle, int>> dels = new List<KeyValuePair<Rectangle, int>>(); readonly ToolTip tip = new ToolTip();
         public HomeView(Avionics a, GameLog l, Hangar h)
@@ -340,7 +358,9 @@ namespace Mektos
             }
             // co se stalo mezitim
             Box(g, D, "Zatímco jsi tu nebyl"); y = D.Y + 38; x = D.X + 14; w = D.Width - 28; if (Away.Count == 0) T(g, "Nic nedoběhlo.", txt, x, y, w, 20, Theme.Dim, One);
-            foreach (var a in Away) { if (y + 22 > D.Bottom - 34) break; T(g, "• " + a, txt, x, y, w, 20, Theme.Text, One); y += 23; }
+            var dd = Deaths == null ? null : Deaths.Last; int end = D.Bottom - (dd == null ? 34 : 136);
+            if (dd != null) { using (var p = new Pen(Color.FromArgb(30, 41, 59))) g.DrawLine(p, x, end, x + w, end); T(g, "POSLEDNÍ SMRT", h1, x, end + 8, w, 20, Theme.Dim, One); T(g, dd.Place == "" ? "Místo hra neposlala" : dd.Place, txt, x, end + 32, w, 20, Theme.Text, One); T(g, When.Day(dd.At, now) + ", " + dd.What + (dd.Contract == "" ? "" : ", kontrakt " + dd.Contract), txt, x, end + 54, w, 20, Theme.Dim, One); }
+            foreach (var a in Away) { if (y + 22 > end) break; T(g, "• " + a, txt, x, y, w, 20, Theme.Text, One); y += 23; }
             int bp; lock (log) bp = log.Prints.Count; T(g, "Blueprintů v záznamech hry: " + bp + (log.Busy ? "  (ještě procházím " + log.Left + " souborů)" : ""), txt, x, D.Bottom - 28, w, 20, Theme.Dim, One);
         }
         int Hit(Point p) { foreach (var d in dels) if (d.Key.Contains(p)) return d.Value; return -1; }
@@ -355,7 +375,7 @@ namespace Mektos
         protected readonly TextBox find = new TextBox(); protected readonly Label info = new Label(); protected readonly DataGridView grid = new DataGridView(); protected readonly Button again = new Button { Text = "Stáhnout znovu" }; protected readonly System.Windows.Forms.Panel top = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = 66 }; protected bool loading, started;
         protected TablePage(string hint, string[] heads, float[] weight)
         {
-            var l = new Label { Text = hint }; l.SetBounds(12, 12, 50, 20); find.SetBounds(64, 8, 230, 24); find.TextChanged += delegate { Fill(); }; again.SetBounds(0, 6, 124, 28); again.Anchor = AnchorStyles.Top | AnchorStyles.Right; again.Left = top.Width - 136; again.Click += delegate { Load(true); }; info.SetBounds(12, 40, 600, 20); info.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right; info.Width = top.Width - 24; info.AutoEllipsis = true;
+            var l = new Label { Text = hint }; l.SetBounds(12, 12, 50, 20); find.SetBounds(64, 8, 230, 24); find.TextChanged += delegate { Fill(); }; again.SetBounds(0, 6, 124, 28); again.Anchor = AnchorStyles.Top | AnchorStyles.Right; again.Left = top.Width - 136; again.Click += delegate { Again(); }; info.SetBounds(12, 40, 600, 20); info.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right; info.Width = top.Width - 24; info.AutoEllipsis = true;
             top.Controls.AddRange(new Control[] { l, find, again, info }); Setup(grid, heads, weight); grid.Dock = DockStyle.Fill; Controls.Add(grid); Controls.Add(top);
         }
         protected static void Setup(DataGridView g, string[] heads, float[] weight)
@@ -365,6 +385,7 @@ namespace Mektos
         }
         // stranka se nacte, az kdyz ji hrac otevre
         public void Enter1() { if (started) { Fill(); return; } started = true; Load(false); }
+        protected virtual void Again() { Load(true); }
         protected abstract string Fetch(bool fresh); protected abstract void Fill(); protected abstract string About();
         protected void Load(bool fresh)
         {
@@ -435,23 +456,29 @@ namespace Mektos
     // ---------- Blueprinty: seznam ze Star Citizen Wiki, vlastnene z logu hry ----------
     class Blue
     {
-        public class B { public string Name, Kind, Time, Needs; public bool Free; }
+        public class B { public string Uuid = ""; public List<Hunt.Mat> Mats = new List<Hunt.Mat>(); public string Name, Kind, Time, Needs; public bool Free; }
         public static void Read(string json, List<B> into)
         {
             foreach (var x in Json.List(Json.Parse(json), "data"))
             {
-                var need = new List<string>(); foreach (var i in Json.List(x, "ingredients")) { double q = Json.Num(i, "quantity_scu"), c = Json.Num(i, "quantity"); need.Add(Json.Str(i, "name") + (q > 0 ? " " + q.ToString("0.##") + " SCU" : c > 0 ? " " + c.ToString("0") + "×" : "")); }
+                var need = new List<string>(); var mats = new List<Hunt.Mat>(); foreach (var i in Json.List(x, "ingredients")) { double q = Json.Num(i, "quantity_scu"), c = Json.Num(i, "quantity"); mats.Add(new Hunt.Mat { Name = Json.Str(i, "name"), Scu = q, Count = c }); need.Add(Json.Str(i, "name") + (q > 0 ? " " + q.ToString("0.##") + " SCU" : c > 0 ? " " + c.ToString("0") + "×" : "")); }
                 int s = (int)Json.Num(x, "craft_time_seconds"); string n = Json.Str(x, "output_name"); if (n == "") continue;
-                into.Add(new B { Name = n, Kind = Json.Str(Json.At(x, "output"), "type_label"), Time = s <= 0 ? "" : JumpTime.Clock(s), Needs = string.Join(", ", need.ToArray()), Free = true.Equals(Json.At(x, "is_available_by_default")) });
+                into.Add(new B { Uuid = Json.Str(x, "uuid"), Mats = mats, Name = n, Kind = Json.Str(Json.At(x, "output"), "type_label"), Time = s <= 0 ? "" : JumpTime.Clock(s), Needs = string.Join(", ", need.ToArray()), Free = true.Equals(Json.At(x, "is_available_by_default")) });
             }
         }
     }
     class BluePage : TablePage
     {
-        volatile List<Blue.B> all = new List<Blue.B>(); DateTime got; readonly GameLog log; readonly ComboBox show = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; int own, total;
-        public BluePage(GameLog l) : base("Hledat:", new[] { "", "Blueprint", "Druh", "Výroba", "Materiál", "Získáno" }, new[] { 16f, 130f, 70f, 45f, 190f, 80f })
+        volatile List<Blue.B> all = new List<Blue.B>(); DateTime got; readonly GameLog log; readonly ComboBox show = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; int own, total; readonly Hunt hunt; readonly Missions missions; readonly Sources src = new Sources(); readonly CheckedListBox mats = new CheckedListBox { CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle }; readonly ListBox mis = new ListBox { IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle }; readonly Button star = new Button(); readonly Label what = new Label(), sum = new Label(); bool busyMats; readonly System.Windows.Forms.Timer late = new System.Windows.Forms.Timer { Interval = 1500 };
+        public BluePage(GameLog l, Hunt h, Missions m) : base("Hledat:", new[] { "", "★", "Blueprint", "Druh", "Výroba", "Materiál", "Získáno" }, new[] { 14f, 14f, 130f, 70f, 45f, 190f, 80f })
         {
-            log = l; show.Items.AddRange(new object[] { "Všechny", "Jen mám", "Jen chybí" }); show.SelectedIndex = 0; show.SetBounds(306, 8, 120, 24); show.SelectedIndexChanged += delegate { Fill(); info.Text = About(); }; top.Controls.Add(show);
+            hunt = h; missions = m; var box = new System.Windows.Forms.Panel { Dock = DockStyle.Bottom, Height = 214 }; Controls.Add(box); Controls.SetChildIndex(box, 1);
+            what.SetBounds(12, 8, 560, 20); what.AutoEllipsis = true; star.SetBounds(12, 32, 130, 28); sum.AutoEllipsis = true; var l1 = new Label { Text = "Materiál (zaškrtni, co už máš)" }; l1.SetBounds(12, 68, 260, 18); mats.SetBounds(12, 88, 270, 90); var l2 = new Label { Text = "Které mise ho dávají" }; l2.SetBounds(294, 40, 300, 18); mis.SetBounds(294, 60, 400, 118); sum.SetBounds(12, 186, 600, 20); box.Controls.AddRange(new Control[] { what, star, l1, mats, l2, mis, sum });
+            box.Resize += delegate { mis.Width = Math.Max(100, box.Width - 306); what.Width = sum.Width = Math.Max(100, box.Width - 24); };
+            star.Click += delegate { var b = Cur(); if (b != null) { hunt.Toggle(b); Fill(); } }; grid.CellClick += delegate(object o, DataGridViewCellEventArgs e) { if (e.RowIndex >= 0 && e.ColumnIndex == 1) { var b = Cur(); if (b != null) { hunt.Toggle(b); Fill(); } } }; grid.SelectionChanged += delegate { if (!busyMats) Detail(); };
+            mats.ItemCheck += delegate(object o, ItemCheckEventArgs e) { if (busyMats) return; var b = Cur(); if (b == null) return; var i = hunt.Find(b.Name); if (i == null) { hunt.Toggle(b); i = hunt.Find(b.Name); } if (e.Index < i.Mats.Count) i.Mats[e.Index].Got = e.NewValue == CheckState.Checked; hunt.Save(); BeginInvoke(new MethodInvoker(delegate { Detail(); var r = grid.CurrentRow; if (r != null) r.Cells[1].Value = "★"; })); };
+            late.Tick += delegate { late.Stop(); if (Visible) Detail(); }; Disposed += delegate { late.Dispose(); };
+            log = l; show.Items.AddRange(new object[] { "Všechny", "Jen mám", "Jen chybí", "Lovím" }); show.SelectedIndex = 0; show.SetBounds(306, 8, 120, 24); show.SelectedIndexChanged += delegate { Fill(); info.Text = About(); }; top.Controls.Add(show);
         }
         protected override string Fetch(bool fresh)
         {
@@ -466,6 +493,14 @@ namespace Mektos
             catch (Exception ex) { if (!has) { all = new List<Blue.B>(); return "Seznam všech blueprintů se nepodařilo stáhnout (" + ex.Message + "). Ukazuji jen ty, které máš v záznamech hry."; } err = "Databáze teď neodpovídá (" + ex.Message + "), ukazuji starší data."; }
             var o = new List<Blue.B>(); foreach (var p in File.ReadAllText(f, Encoding.UTF8).Split(new[] { "\n\u0001\n" }, StringSplitOptions.RemoveEmptyEntries)) Blue.Read(p, o); o.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase)); all = o; got = File.GetLastWriteTimeUtc(f); return err;
         }
+        Blue.B Cur() { return grid.CurrentRow == null ? null : grid.CurrentRow.Tag as Blue.B; }
+        void Detail()
+        {
+            var b = Cur(); string left = hunt.Left(); sum.Text = hunt.All.Count == 0 ? "Zatím nic nelovíš. Klikni na hvězdičku u blueprintu." : "Lovíš " + hunt.All.Count + ". Zbývá sehnat: " + (left == "" ? "nic, materiál máš" : left); star.Enabled = b != null; busyMats = true; mats.Items.Clear(); mis.Items.Clear();
+            if (b == null) { what.Text = ""; star.Text = "★ Lovit"; busyMats = false; return; } var i = hunt.Find(b.Name); star.Text = i == null ? "★ Lovit" : "Přestat lovit"; what.Text = b.Name + (b.Kind == "" ? "" : "  ·  " + b.Kind) + (b.Time == "" ? "" : "  ·  výroba " + b.Time); foreach (var m in i == null ? b.Mats : i.Mats) mats.Items.Add(m.Text, i != null && m.Got); busyMats = false;
+            string u = b.Uuid; if (u == "") { mis.Items.Add("V databázi není."); return; } var l = src.Get(u, delegate { try { BeginInvoke(new MethodInvoker(delegate { var c = Cur(); if (c != null && c.Uuid == u) Detail(); })); } catch (InvalidOperationException) { } }); if (l == null) { mis.Items.Add("Hledám…"); return; }
+            if (l.Count == 0) mis.Items.Add(b.Free ? "Máš ho od začátku." : "Žádná mise ho nedává."); int n = 0; bool wait = false; foreach (var m in l) { if (n++ == 40) break; var w = n <= 8 ? missions.Get(m.Id, DateTime.UtcNow) : missions.Known(m.Id); if (w == null && n <= 8) wait = true; mis.Items.Add(m.Title + (m.Count > 1 ? " (" + m.Count + " druhů)" : "") + (m.Chance > 0 && m.Chance < 1 ? "  " + (m.Chance * 100).ToString("0") + " %" : "") + (w == null || w.Who == "" ? "" : "  –  " + w.Who)); } if (wait) { late.Stop(); late.Start(); }
+        }
         protected override string About() { return "Máš " + own + (all.Count > 0 ? " z " + total : "") + ". Získané čtu z logů hry, seznam je ze Star Citizen Wiki" + (all.Count > 0 ? ", staženo " + When.Day(got, DateTime.UtcNow) : "") + "."; }
         protected override void Fill()
         {
@@ -474,10 +509,10 @@ namespace Mektos
             own = 0; total = l.Count; var rows = new List<DataGridViewRow>();
             foreach (var b in l)
             {
-                DateTime t; bool got1 = have.TryGetValue(b.Name, out t), ok = got1 || b.Free; if (ok) own++; if (show.SelectedIndex == 1 && !ok || show.SelectedIndex == 2 && ok || !Has(b.Name + " " + b.Kind + " " + b.Needs)) continue;
-                var r = new DataGridViewRow(); r.CreateCells(grid, ok ? "✓" : "", b.Name, b.Kind, b.Time, b.Needs, got1 ? t.ToLocalTime().ToString("yyyy-MM-dd") : b.Free ? "od začátku" : ""); rows.Add(r);
+                DateTime t; bool got1 = have.TryGetValue(b.Name, out t), ok = got1 || b.Free; if (ok) own++; if (show.SelectedIndex == 1 && !ok || show.SelectedIndex == 2 && ok || show.SelectedIndex == 3 && hunt.Find(b.Name) == null || !Has(b.Name + " " + b.Kind + " " + b.Needs)) continue;
+                var r = new DataGridViewRow { Tag = b }; r.CreateCells(grid, ok ? "✓" : "", hunt.Find(b.Name) == null ? "☆" : "★", b.Name, b.Kind, b.Time, b.Needs, got1 ? t.ToLocalTime().ToString("yyyy-MM-dd") : b.Free ? "od začátku" : ""); rows.Add(r);
             }
-            grid.Rows.Clear(); grid.Rows.AddRange(rows.ToArray());
+            string keep = Cur() == null ? "" : Cur().Name; int top1 = grid.FirstDisplayedScrollingRowIndex; busyMats = true; grid.Rows.Clear(); grid.Rows.AddRange(rows.ToArray()); foreach (DataGridViewRow r in grid.Rows) if (((Blue.B)r.Tag).Name == keep) { grid.CurrentCell = r.Cells[2]; break; } try { if (top1 > 0 && top1 < grid.Rows.Count) grid.FirstDisplayedScrollingRowIndex = top1; } catch (InvalidOperationException) { } busyMats = false; info.Text = loading ? info.Text : About(); Detail();
         }
     }
 

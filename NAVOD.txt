@@ -107,6 +107,14 @@ Hangár se v okénku ukáže jen v Pyru.
 Odhlášení, blueprinty a hotovou rafinerii program čte ze souboru Game.log. Jen čte, nic
 nemění a nikam neposílá. Vypneš to ve Vybrat hlášení: Číst log hry.
 
+KONTRAKTY A LOV BLUEPRINTŮ
+Kontrakty: všechny přijaté i ukončené, čtou se z logu hry. Když ve hře nějaký zmizel a tady
+zůstal, označ ho a dej Odebrat vybraný.
+Lov: v záložce Blueprinty klikni na hvězdičku. Dole zaškrtáváš materiál, který už máš, a
+vidíš mise, které blueprint dávají. Kontrakt, ze kterého může padnout, dostane hvězdičku.
+Jakmile blueprint získáš, z lovu sám zmizí.
+Poslední smrt najdeš na Domově. Místo je tak přesné, jak ho hra pojmenuje, bez souřadnic.
+
 KOMODITY A BLUEPRINTY
 Komodity: ceny z UEX, hlásí je hráči a nemusí sedět. Klikni na řádek a dole uvidíš
 všechny terminály. Hledat jde podle zboží i terminálu, řadí se kliknutím na nadpis.
@@ -130,9 +138,10 @@ otevře tabulka na správném řádku a tam funkci změníš.
 OVERLAY (prvky přes hru)
 Hra musí běžet v okně bez okrajů (Borderless). Klikání okénkům nevadí, projde do hry.
 Nastavení a panel, Nástroje, Upravit overlay: prvky přetáhneš myší kamkoli na hlavním
-monitoru, kolečkem nebo + a - změníš velikost, zaškrtnutím je zapneš a vypneš. Mřížku
-i přichytávání jde zapnout a vypnout zvlášť. Přichytává se i k okrajům, středu obrazovky
-a ostatním prvkům. Šipky posouvají o 1 px, se Shiftem o 10. Esc nebo Hotovo uloží.
+monitoru, zaškrtnutím je zapneš a vypneš. Velikost změníš tažením za okraj nebo kolečkem.
+Klikni na prvek a vedle něj se ukáže nastavení jen pro něj: velikost, krytí, k čemu se
+má přichytávat (okraje a střed obrazovky, ostatní prvky, mřížka, nebo vůbec), vystředění
+a výchozí stav. Šipky posouvají o 1 px, se Shiftem o 10. Esc nebo Hotovo uloží.
   Kvantový skok      čas do cíle, vzdálenost a skutečná rychlost skoku. "asi" = hra čas
                      neposlala, počítá se ze vzdálenosti.
   Časovače           rafinerie, tisk karty, v Pyru i hangár
@@ -147,8 +156,11 @@ a ostatním prvkům. Šipky posouvají o 1 px, se Shiftem o 10. Esc nebo Hotovo 
   Sledovaný kontrakt název, úkol, postup a zbývající čas. K tomu reputace, předměty, počet
                      nepřátel a blueprinty, které ti chybí (Star Citizen Wiki). Částku v aUEC
                      zná jen u některých, vzdálenost hra neposílá.
+  Přijaté kontrakty  všechny, které právě máš, s posledním úkolem
+  Lov blueprintů     co lovíš a jaký materiál ti chybí
+  Poslední smrt      kde to bylo, 20 minut po smrti
   Kontrolky          stejné barvy a blikání jako na Switch Panelu, pro ty, co ho nemají
-Kontrakt a kontrolky jsou na začátku vypnuté.
+Kontrakty, lov a kontrolky jsou na začátku vypnuté.
 
 KLÁVESY VE HŘE
 Ukáže, co máš ve hře na klávesách a joysticku, a umí to změnit. Osy ne.
