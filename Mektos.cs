@@ -17,7 +17,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("MEKTOS")]
 [assembly: System.Reflection.AssemblyProduct("MEKTOS")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.11.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.11.1.0")]
 [assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
 
 namespace Mektos
@@ -1236,10 +1236,18 @@ TAXI_OFF=v_salvage_focus_fracture
         // pomer zvuku a hlasu, volba zvuku a hlasu pro jednotliva upozorneni
         public static double ToneGain = 1, VoiceGain = 1; public static Func<string, string> Tone = delegate { return ""; }; public static Func<string, bool> Talks = delegate { return true; };
         static short[] Spoken(string id) { var v = Talks(id) ? Voice.Get(id) : null; if (v == null || VoiceGain >= 1) return v; if (VoiceGain <= 0) return null; var o = new short[v.Length]; for (int i = 0; i < o.Length; i++) o[i] = (short)(v[i] * VoiceGain * VoiceGain); return o; }
-        // vybrany zvuk a pres nej hlas; smycka se opakuje v celych kusech, aby nelupla
-        public static List<short> Build(short[] tone, short[] say, bool loop)
+        static readonly int[] SinkTones = { 0, 40, 950, 90, 0, 40, 760, 130, 0, 60 }, AirTones = { 1500, 70, 0, 50, 1500, 70, 0, 50, 1500, 70, 0, 60 }, GearTones = { 0, 60, 1000, 170, 0, 80, 1000, 170, 0, 80, 1000, 170, 0, 120 }, RadarTones = { 0, 60, 900, 160, 0, 40, 600, 260, 0, 120 }, DingTones = { 0, 60, 880, 140, 1175, 260, 0, 100 }, NoTones = { 0, 60, 420, 280, 0, 60 };
+        // puvodni zvuk upozorneni bez hlasu, aby sel pouzit i u jineho; null = zadny nema
+        public static short[] Original(string id)
         {
-            var o = new List<short>(new short[loop ? 0 : Rate * 40 / 1000]); double g = ToneGain * ToneGain;
+            if (id == "shields" || id == "hull50" || id == "hull25") return HitSound(id, null).ToArray(); if (id == "pullup" || id == "toolow") return GroundSound(id == "pullup", null).ToArray();
+            int[] t = id == "lock" ? LockTones : id == "missile" ? new[] { 680, 190, 0, 130, 680, 190, 0, 130, 680, 190, 0, 130, 680, 190, 0, 130 } : id == "sinkrate" ? SinkTones : id == "suffocating" ? AirTones : id == "gear" ? GearTones : id == "radar" ? RadarTones : id == "refinery" ? DingTones : id == "refused" ? NoTones : null;
+            return t == null ? null : Tones(t).ToArray();
+        }
+        // vybrany zvuk a pres nej hlas; smycka se opakuje v celych kusech, aby nelupla
+        public static List<short> Build(short[] tone, short[] say, bool loop, double gain = -1)
+        {
+            var o = new List<short>(new short[loop ? 0 : Rate * 40 / 1000]); double g = gain < 0 ? ToneGain * ToneGain : gain;
             if (tone != null)
             {
                 int n = loop ? tone.Length : Math.Min(tone.Length, Rate * 5 / 2), need = loop ? Math.Max(Rate * 26 / 10, say == null ? 0 : say.Length + Rate / 2) : 0;
@@ -1273,9 +1281,9 @@ TAXI_OFF=v_salvage_focus_fracture
         // true = hraje se zvuk, ktery si hrac vybral
         static bool Custom(string id, bool loop)
         {
-            string t = Tone(id); if (t == "") return false; var tone = t == "-" ? null : ToneBank.Get(t); if (t != "-" && tone == null) return false; // soubor zmizel, hraje puvodni
+            string t = Tone(id); if (t == "") return false; bool mine = t.StartsWith("@"); double gn = mine ? 1 : -1; /* puvodni zvuky uz hlasitost v sobe maji */ var tone = t == "-" ? null : mine ? Original(t.Substring(1)) : ToneBank.Get(t); if (t != "-" && tone == null) return false; // soubor zmizel, hraje puvodni
             var say = Spoken(id); if (tone == null && say == null) return true;
-            var o = Build(tone, say, loop); var bare = Build(tone, null, loop); if (bare.Count > o.Count) bare.RemoveRange(o.Count, bare.Count - o.Count); else { if (loop && tone != null) while (bare.Count < o.Count) bare.AddRange(bare.GetRange(0, Math.Min(tone.Length, o.Count - bare.Count))); else bare.AddRange(new short[o.Count - bare.Count]); } Mark(id, bare, o); if (!loop) { if (say != null && Volume > 0) Ducker.During((o.Count + 2000.0) / Rate); o.AddRange(new short[Rate * 3 / 10]); } Play(Wrap(o), loop); return true;
+            var o = Build(tone, say, loop, gn); var bare = Build(tone, null, loop, gn); if (bare.Count > o.Count) bare.RemoveRange(o.Count, bare.Count - o.Count); else { if (loop && tone != null) while (bare.Count < o.Count) bare.AddRange(bare.GetRange(0, Math.Min(tone.Length, o.Count - bare.Count))); else bare.AddRange(new short[o.Count - bare.Count]); } Mark(id, bare, o); if (!loop) { if (say != null && Volume > 0) Ducker.During((o.Count + 2000.0) / Rate); o.AddRange(new short[Rate * 3 / 10]); } Play(Wrap(o), loop); return true;
         }
         // tony: kmitocet, delka v ms, ... (0 Hz = ticho), plna hlasitost
         public static List<short> Tones(params int[] tones)
@@ -1348,7 +1356,7 @@ TAXI_OFF=v_salvage_focus_fracture
         {
                 if (id == "pullup" || id == "toolow") Ground(id == "pullup");
                 else if (id == "shields" || id == "hull50" || id == "hull25") Hit(id);
-                else if (id == "sinkrate") Once(id, 0, 40, 950, 90, 0, 40, 760, 130, 0, 60);
+                else if (id == "sinkrate") Once(id, SinkTones);
                 else if (id == "suffocating") Suffocating();
                 else if (Spoken(id) != null || Tone(id) != "") Once(id, 0, 40);
         }
@@ -1361,7 +1369,7 @@ TAXI_OFF=v_salvage_focus_fracture
         }
         // duseni: tri rychla pipnuti a hlas, opakuje se, dokud hrozba trva; raketu neprerusi
         static DateTime airAt = DateTime.MinValue;
-        public static void Suffocating() { Once("suffocating", 1500, 70, 0, 50, 1500, 70, 0, 50, 1500, 70, 0, 60); }
+        public static void Suffocating() { Once("suffocating", AirTones); }
         public static void AirAlarm(DateTime now) { if (!Idle || Quiet() || (now - airAt).TotalSeconds < 2) return; airAt = now; Suffocating(); }
         // Zeme: "too low" jen zacvrlika kolem hlasu, "pull up" ostreji; hlas sam zni vzdy cisty
         public static List<short> GroundSound(bool pull, short[] say)
@@ -1395,7 +1403,7 @@ TAXI_OFF=v_salvage_focus_fracture
         {
             string id = pull ? "pullup" : "toolow"; if (Custom(id, false)) return; var sp = Spoken(id); var o = GroundSound(pull, sp); Mark(id, GroundSound(pull, sp == null ? null : new short[sp.Length]), o); if (Volume > 0) Ducker.During((o.Count + 2000.0) / Rate); o.AddRange(new short[Rate * 3 / 10]); Play(Wrap(o), false);
         }
-        public static void Ding() { Once("refinery", 0, 60, 880, 140, 1175, 260, 0, 100); }
+        public static void Ding() { Once("refinery", DingTones); }
         static readonly Random rnd = new Random();
         // cvaknuti prepinace: dva kratke sumove impulzy
         public static void Click()
@@ -1444,9 +1452,9 @@ TAXI_OFF=v_salvage_focus_fracture
         }
         // vsechny tri kontrolky ve stejnem rytmu jako Alarm (170 ms ton, 80 ms ticho), po zvuku pokracuji dal
         public static bool GearLight(double ms) { return ms >= 60 && (ms - 60) % 250 < 170; }
-        public static void Alarm() { Once("gear", 0, 60, 1000, 170, 0, 80, 1000, 170, 0, 80, 1000, 170, 0, 120); }
-        public static void Refused() { if (Custom("refused", false)) return; var o = Tones(0, 60, 420, 280, 0, 60); Mark("refused", o, o); Play(Wrap(o), false); }
-        public static void Radar() { Once("radar", 0, 60, 900, 160, 0, 40, 600, 260, 0, 120); }
+        public static void Alarm() { Once("gear", GearTones); }
+        public static void Refused() { if (Custom("refused", false)) return; var o = Tones(NoTones); Mark("refused", o, o); Play(Wrap(o), false); }
+        public static void Radar() { Once("radar", RadarTones); }
         // Zamereni: dvakrat rychle zacvrlika, pak hlas, neopakuje se
         public static void Locked()
         {
@@ -2570,6 +2578,10 @@ TAXI_OFF=v_salvage_focus_fracture
             Eq("upozorneni: ulozeni", "F-16 Viper - 2 odpálená raketa|cr,0,postup,0;or,ze,zvuk2,3;-,0,norm,0|True False True 70 True|or,cr,norm,0;or,cr,norm,0;or,cr,norm,0", cc.Of("missile").Tone + "|" + cc.Lamps("lock") + "|" + cc.Of("radar").Mute + " " + cc.On("liftoff") + " " + cc.On("touchdown") + " " + cc.ToneVol + " " + cc.Lamps("water").Empty + "|" + cc.Lamps("shields"));
             File.WriteAllText(cfa, "alert.lock=False|False|v-ze|rychle|\nalert.gear=False|False||pomalu|\nalert.radar=False|True|||\nalert.food=False|False|x;y;z||\n"); var co1 = Settings.Load(cfa); File.Delete(cfa); Eq("upozorneni: nastaveni z 1.10", "ze,0,rychle,0;ze,0,rychle,0;ze,0,rychle,0 or,0,pomalu,0;or,0,pomalu,0;or,0,pomalu,0 -,0,norm,0;or,0,norm,0;-,0,norm,0 True", co1.Lamps("lock") + " " + co1.Lamps("gear") + " " + co1.Lamps("radar") + " " + (co1.Lamps("food").ToString() == Alerts.Default("food").ToString()));
             cc.Opt["landing"] = false; cc.Turn("liftoff", true); Eq("upozorneni: zapnout jen jedno", "True False", cc.On("liftoff") + " " + cc.On("touchdown")); foreach (var x in Alerts.All) cc.Turn(x.Id, false); Eq("upozorneni: vypnout vse", "False False", cc.On("missile") + " " + cc.On("ck.ok"));
+            // puvodni zvuky jdou pouzit i u jinych upozorneni
+            string or1 = ""; foreach (var x in Alerts.All) { var q = Sound.Original(x.Id); if ((q != null) != Alerts.Toned(x.Id) || q != null && (q.Length < 8000 || Array.IndexOf(Sound.Rhythm(q), true) < 0)) or1 += x.Id + " "; } Eq("zvuky: puvodni", "", or1);
+            string or2 = ""; foreach (var x in Alerts.All) if (Alerts.Toned(x.Id) && ToneBank.Key(ToneBank.Label("@" + x.Id)) != "@" + x.Id) or2 += x.Id + " "; Eq("zvuky: nazvy puvodnich", " Původní: Letící raketa", or2 + " " + ToneBank.Label("@missile"));
+            Sound.ToneGain = 0.5; int o50 = 0; foreach (var q in Sound.Build(Sound.Original("missile"), null, true, 1)) o50 = Math.Max(o50, Math.Abs((int)q)); Sound.ToneGain = 1; Eq("zvuky: hlasitost puvodnich jen jednou", "True", (o50 > 3500 && o50 <= 5000).ToString() );
             Func<string, byte, double, bool?, string> li = delegate(string l1, byte l2, double l3, bool? l4) { int l5 = 0; return LedPlan.Read(l1).Light(l2, ref l5, l3, l4) + "/" + l5 + " "; };
             string l6 = "cr,0,norm,0;or,cr,stale,0;ze,0,opacne,0", l7 = "-,0,norm,0;or,cr,zvuk,3;-,0,norm,0", l8 = l7.Replace("zvuk", "zvuk2"), l9 = "cr,0,postup,1;cr,0,postup,1;cr,0,postup,1";
             Eq("kontrolky: kazda jinak", "25/0 13/0 ", li(l6, 0, 0, null) + li(l6, 0, 200, null)); Eq("kontrolky: podle zvuku a opacne", "15/3 14/3 14/3 15/3 ", li(l7, 6, 0, true) + li(l7, 6, 0, false) + li(l8, 6, 0, true) + li(l8, 6, 0, false));

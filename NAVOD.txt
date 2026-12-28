@@ -138,7 +138,8 @@ KARTA ZVUK
 Nahoře je celková hlasitost, zvlášť zvuky a hlas, výběr hlasatele a souhra s hlasem hry.
 Pod tím je tabulka všech upozornění. U každého nastavíš:
   Hlásit      vypnuté nehlásí, nepíská ani nebliká
-  Zvuk        původní, žádný, jeden z 18 varovačů skutečných letadel, nebo vlastní WAV
+  Zvuk        původní, žádný, původní od jiného upozornění (jdou tak prohodit), jeden
+              z 18 varovačů skutečných letadel, nebo vlastní WAV
   Hlas        jestli k tomu hlasatel něco řekne
   Kontrolky   kliknutím otevřeš okénko a nastavíš L, N a R každou zvlášť:
                 Barva            "Neměnit" ji nechá ukazovat to, co ukazuje teď

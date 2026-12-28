@@ -34,6 +34,10 @@ namespace Mektos
                 own.Sort(StringComparer.CurrentCultureIgnoreCase); o.AddRange(own); return o;
             }
         }
+        // "@id" = puvodni zvuk jineho upozorneni; dvojtecka v nazvu souboru byt nemuze, takze se nazvy nespletou
+        public static string Label(string key) { if (!key.StartsWith("@")) return key; var x = Alerts.All.Find(a => "@" + a.Id == key); return x == null ? key : "Původní: " + Brief(x.Name); }
+        static string Brief(string n) { int c = n.IndexOf(','); if (c < 0) c = n.IndexOf(" a další"); return c < 0 ? n : n.Substring(0, c); }
+        public static string Key(string label) { if (!label.StartsWith("Původní: ")) return label; var x = Alerts.All.Find(a => Alerts.Toned(a.Id) && "Původní: " + Brief(a.Name) == label); return x == null ? label : "@" + x.Id; }
         // null = zvuk neexistuje nebo nejde precist
         public static short[] Get(string name)
         {
@@ -253,7 +257,7 @@ namespace Mektos
                     group = x.Group; var h = new DataGridViewRow(); for (int i = 0; i < 7; i++) h.Cells.Add(new DataGridViewTextBoxCell { Value = i == 1 ? group : "" }); h.DefaultCellStyle.BackColor = h.DefaultCellStyle.SelectionBackColor = Theme.Card; h.DefaultCellStyle.ForeColor = h.DefaultCellStyle.SelectionForeColor = Theme.Accent; grid.Rows.Add(h); h.ReadOnly = true;
                 }
                 var a = cfg.Of(x.Id); string say; if (!cfg.Say.TryGetValue(x.Id, out say)) say = ""; int r = grid.Rows.Add(); var g = grid.Rows[r]; g.Tag = x.Id;
-                var tc = (DataGridViewComboBoxCell)g.Cells[2]; if (Alerts.Toned(x.Id)) tc.Items.Add(Orig); tc.Items.Add(None); foreach (var n in tones) tc.Items.Add(n); string tv = a.Tone == "" ? Alerts.Toned(x.Id) ? Orig : None : a.Tone == "-" ? None : a.Tone; if (!tc.Items.Contains(tv)) tc.Items.Add(tv);
+                var tc = (DataGridViewComboBoxCell)g.Cells[2]; if (Alerts.Toned(x.Id)) tc.Items.Add(Orig); tc.Items.Add(None); tc.DropDownWidth = 330; foreach (var q in Alerts.All) if (q.Id != x.Id && Alerts.Toned(q.Id)) tc.Items.Add(ToneBank.Label("@" + q.Id)); foreach (var n in tones) tc.Items.Add(n); string tv = a.Tone == "" ? Alerts.Toned(x.Id) ? Orig : None : a.Tone == "-" ? None : ToneBank.Label(a.Tone); if (!tc.Items.Contains(tv)) tc.Items.Add(tv);
                 g.Cells[0].Value = cfg.On(x.Id); g.Cells[1].Value = x.Name; tc.Value = tv; g.Cells[3].Value = say != "" && !a.Mute; if (say == "") g.Cells[3].ReadOnly = true; g.Cells[4].Value = say; g.Cells[5].Value = cfg.Lamps(x.Id).Short; g.Cells[6].Value = "▶"; Paint1(g);
             }
             grid.CurrentCell = grid.Rows[1].Cells[1]; filling = false; if (keep > 0 && keep < grid.Rows.Count) try { grid.FirstDisplayedScrollingRowIndex = keep; } catch (InvalidOperationException) { } Hint();
@@ -280,7 +284,7 @@ namespace Mektos
         {
             var g = grid.Rows[row]; string id = g.Tag as string; if (id == null) return; string v = Convert.ToString(g.Cells[col].Value);
             if (col == 0) cfg.Turn(id, (bool)g.Cells[0].Value);
-            else if (col == 2) cfg.Edit(id).Tone = v == Orig ? "" : v != None ? v : Alerts.Toned(id) ? "-" : "";
+            else if (col == 2) cfg.Edit(id).Tone = v == Orig ? "" : v != None ? ToneBank.Key(v) : Alerts.Toned(id) ? "-" : "";
             else if (col == 3) cfg.Edit(id).Mute = !(bool)g.Cells[3].Value;
             else return;
             save(); Paint1(g); grid.InvalidateRow(row); if (col == 2) test(id);
