@@ -140,6 +140,7 @@ ani nebliká. Platí hned a okno může zůstat otevřené při hraní.
 
 OBRÁZEK PANELU
 Ukazuje živě polohu každého prvku a jeho funkci. Modře svítí poloha, která právě platí.
+Pod ním jsou poslední tři řádky výpisu, co který přepínač právě udělal.
 Po otočení knoflíku se popisky změní podle jeho polohy. Po kliknutí na prvek se
 otevře tabulka na správném řádku a tam funkci změníš.
 

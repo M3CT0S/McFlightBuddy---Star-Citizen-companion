@@ -17,7 +17,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("MEKTOS")]
 [assembly: System.Reflection.AssemblyProduct("MEKTOS")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.9.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.9.2.0")]
 [assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
 
 namespace Mektos
@@ -1693,8 +1693,11 @@ TAXI_OFF=v_salvage_focus_fracture
         void AddLog(string s)
         {
             log.Items.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + s);
-            while (log.Items.Count > 200) log.Items.RemoveAt(200);
+            while (log.Items.Count > 200) log.Items.RemoveAt(200); ShowLast();
         }
+        // posledni tri radky vypisu primo pod obrazkem panelu, nejnovejsi nahore
+        readonly Label[] last = { new Label(), new Label(), new Label() }; readonly System.Windows.Forms.Panel lastBox = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = 72 };
+        void ShowLast() { for (int i = 0; i < 3; i++) last[i].Text = i < log.Items.Count ? (string)log.Items[i] : i == 0 ? "Přepni něco na panelu a tady uvidíš, co to udělalo." : ""; }
         Section secPanel, secLog, secPic; readonly PanelView pic = new PanelView(); string layerNow = "OFF"; bool panelOn; readonly Label lbJoy = new Label();
         // cast okna pro panel se ukaze, jen kdyz je panel pripojeny nebo si ji nekdo vyzada
         bool PanelUi { get { return panelOn || cfg.Opt["panelui"]; } }
@@ -1951,14 +1954,15 @@ var mn = new ContextMenuStrip();
             FillGrid();
 
             log.Dock = DockStyle.Fill; log.IntegralHeight = false; secLog.Body.Controls.Add(log); secPanel.Body.Controls.Add(grid); secPanel.Body.Controls.Add(top);
-            foreach (var c in new Control[] { secLog, tools, snd, conn }) work.Controls.Add(c); panelPage.Controls.Add(secPanel); panelPage.Controls.Add(secPic); shipPage = new ShipPage(ships, Path.Combine(Program.DataDir, "lod.txt")); ships.Loaded += delegate { Ui(delegate { shipPage.Invalidate(); }); };
+            foreach (var c in new Control[] { secLog, tools, snd, conn }) work.Controls.Add(c); for (int i = 0; i < 3; i++) { last[i].AutoEllipsis = true; last[i].SetBounds(12, 6 + i * 21, lastBox.Width - 24, 20); last[i].Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right; if (i == 0) last[i].Font = new Font("Segoe UI", 10f, FontStyle.Bold); lastBox.Controls.Add(last[i]); } ShowLast();
+            panelPage.Controls.Add(secPanel); panelPage.Controls.Add(lastBox); panelPage.Controls.Add(secPic); shipPage = new ShipPage(ships, Path.Combine(Program.DataDir, "lod.txt")); ships.Loaded += delegate { Ui(delegate { shipPage.Invalidate(); }); };
             pages = new Control[] { home = new HomeView(av, glog, av.Hangar), shipPage, new DealsPage(glog, missions, hunt), new BluePage(glog, hunt, missions), new GoodsPage(), panelPage, work }; home.Deaths = deaths; var tabs = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = 36 };
             for (int i = 0; i < pages.Length; i++) { int k = i; pages[i].Dock = DockStyle.Fill; pages[i].Visible = i == 0; Controls.Add(pages[i]); var b = new Button { Text = pageNames[i] };  b.Click += delegate { ShowPage(k); }; tabs.Controls.Add(b); pageButtons[i] = b; }
             tabBar = tabs; tabs.Controls.Add(btCards); btCards.Click += delegate { CardMenu(); }; new ToolTip().SetToolTip(btCards, "Vybrat, které karty jsou vidět"); tabs.Resize += delegate { LayoutTabs(); };
             Controls.Add(tabs); Controls.Add(bar); WireHome();
             var foot = new Label { Dock = DockStyle.Bottom, Height = 22, Text = "verze " + Updater.Mine.ToString(3) + "   ·   vytvořil M3CT0S", TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 10, 0) }; Controls.Add(foot);
             Theme.Apply(this); Theme.Paint(btUpdate, true, Theme.Warn); ShowPage(0); lbJoy.ForeColor = foot.ForeColor = Theme.Dim;
-            string[] ids = { "ui.conn", "ui.sound", "ui.tools", "ui.pic", "ui.panel", "ui.log" }; var secs = new[] { conn, snd, tools, secPic, secPanel, secLog }; fixedBars = new Control[] { bar, tabs, foot, secPic };
+            string[] ids = { "ui.conn", "ui.sound", "ui.tools", "ui.pic", "ui.panel", "ui.log" }; var secs = new[] { conn, snd, tools, secPic, secPanel, secLog }; fixedBars = new Control[] { bar, tabs, foot, secPic, lastBox }; last[0].ForeColor = Theme.Text; last[1].ForeColor = last[2].ForeColor = Theme.Dim;
             for (int i = 0; i < ids.Length; i++) { string id = ids[i]; var se = secs[i]; se.Open = cfg.Opt[id]; se.Style(); se.Toggled += delegate { cfg.Opt[id] = se.Open; if (se.Open) OnlyOne(se); SaveCfg(); Arrange(); }; }
             OnlyOne(secPic);
             mn.Opening += delegate { mn.Items[0].Visible = PanelUi; };
