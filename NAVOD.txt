@@ -1,15 +1,15 @@
-﻿McFlightBuddy - Logitech/Saitek Pro Flight Switch Panel pro Star Citizen
+﻿MEKTOS - Logitech/Saitek Pro Flight Switch Panel pro Star Citizen
 ======================================================================
 
 PRVNÍ SPUŠTĚNÍ
 1. Zavři starší verzi, SPAD.neXt i případný Logitech plugin.
-2. McFlightBuddy.exe dej do vlastní složky. Nic dalšího není potřeba.
+2. MEKTOS.exe dej do vlastní složky. Nic dalšího není potřeba.
 3. Ve hře (Alpha 5.0 a novější): Options -> Comms, FOIP, VR & Head Tracking
      Game Telemetry          = Yes
      Game Telemetry Actions  = Yes
      Local Services Access   = Local Only
    Pak klikni na Game Telemetry Passphrase, tím se heslo zkopíruje.
-4. Spusť McFlightBuddy.exe, klikni na "Vložit heslo ze hry" a vlož ho (Ctrl+V).
+4. Spusť MEKTOS.exe, klikni na "Vložit heslo ze hry" a vlož ho (Ctrl+V).
    Heslo nikomu neposílej. Program si ho ukládá zašifrované.
 5. Nahoře má být "Panel připojen" a po nasednutí do lodi
    "Hra připojena, čtu stav lodi".
@@ -116,11 +116,11 @@ KLÁVESY VE HŘE
 Ukáže, co máš ve hře na klávesách a joysticku, a umí to změnit. Osy ne.
   1. Dvojklik na klávesu nebo joystick, zmáčkni nové tlačítko.
   2. Uložit profil pro hru.
-  3. Ve hře: Options, Keybindings, Control Profiles, McFlightBuddy.
-     Nebo v konzoli: pp_RebindKeys layout_McFlightBuddy_exported
+  3. Ve hře: Options, Keybindings, Control Profiles, MEKTOS.
+     Nebo v konzoli: pp_RebindKeys layout_MEKTOS_exported
 Se dvěma joysticky se program jednou zeptá, kterým řídíš nos lodi. Podle toho pozná,
 který je ve hře číslo 1 a který 2. Když pak reaguje druhý, dej Rozpoznat znovu.
-Zpátky tě vrátí profil McFlightBuddy_zaloha (stav před posledním uložením).
+Zpátky tě vrátí profil MEKTOS_zaloha (stav před posledním uložením).
 Do běžícího nastavení hry program nezapisuje, hra by to stejně přepsala.
 
 DRUHÁ OBRAZOVKA
@@ -182,7 +182,7 @@ KDYŽ TO NEFUNGUJE
 - "Hra odmítla heslo": zkopíruj ho ze hry znovu.
 - "Hra neběží nebo v ní není zapnutá telemetrie": viz krok 3.
 - Neslyšíš varování: klikni na "Přehrát" vedle posuvníku hlasitosti. Když nic nehraje, zkontroluj
-  ve směšovači hlasitosti Windows, jestli McFlightBuddy není ztlumený.
+  ve směšovači hlasitosti Windows, jestli MEKTOS není ztlumený.
 - Dole v okně je vidět, co program poslal a proč to hra odmítla.
 - Režim "Klávesnice (záloha)" posílá místo příkazů klávesy. Nevidí stav
   lodi, takže v něm varování nefunguje a kontrolky ukazují jen polohu páky.
@@ -190,7 +190,7 @@ KDYŽ TO NEFUNGUJE
 Když Windows program nechtějí spustit: exe není digitálně podepsané.
 Můžeš si ho sestavit sám ze zdrojového kódu dvojklikem na sestavit.bat.
 
-Nastavení: %APPDATA%\PanelBridge\nastaveni.ini
+Nastavení: %APPDATA%\MEKTOS\nastaveni.ini
 
 Výchozí klávesy hry (verze 4.10): github.com/hamlet2k/sc-mapper, Copyright (c) 2026
 hamlet2k, licence MIT.
@@ -204,6 +204,8 @@ Program se po spuštění podívá na GitHub, jestli není novější verze. Kdy
 ukáže se žluté tlačítko "Stáhnout verzi ...". Po kliknutí ji stáhne, ověří
 a sám se restartuje. Bez kliknutí se nic nestahuje a program nic neodesílá.
 Hledání vypneš v nastaveni.ini řádkem opt.update=False (při zavřeném programu).
-Ručně: ulož nový soubor vedle jako McFlightBuddy.new.exe a klikni na žluté tlačítko.
+Ručně: ulož nový soubor vedle jako MEKTOS.new.exe a klikni na žluté tlačítko.
 Nastavení, heslo i povely zůstanou, jsou jinde.
+Program se dřív jmenoval McFlightBuddy. Starší verze se při aktualizaci sama přejmenuje
+na MEKTOS.exe a nastavení si převezme.
 https://github.com/M3CT0S/McFlightBuddy---Star-Citizen-companion

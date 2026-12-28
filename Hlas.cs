@@ -1,4 +1,4 @@
-﻿// McFlightBuddy – lepsi hlas, souhra se zvukem hry a hlasove povely.
+﻿// MEKTOS – lepsi hlas, souhra se zvukem hry a hlasove povely.
 // Povely: program posloucha jen pri drzenem tlacitku. Pozna vetu podle toho, jak ji hrac sam trikrat nahral,
 // takze funguje cesky a bez internetu. Uklada se jen otisk zvuku, ne nahravka. Jeden povel = jedna akce ve hre.
 using System;
@@ -11,7 +11,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace PanelBridge
+namespace Mektos
 {
     // ---------- Pripravene hlasy (soubory .hlas ve slozce hlasy) ----------
     static class VoicePack

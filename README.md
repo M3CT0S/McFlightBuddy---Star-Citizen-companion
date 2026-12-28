@@ -1,10 +1,10 @@
-<img src="ikona.png" width="128" alt="McFlightBuddy">
+<img src="ikona.png" width="128" alt="MEKTOS">
 
-# McFlightBuddy v1
+# MEKTOS
 
-Bezplatný pomocník do **Star Citizenu** pro Windows. Vytvořil **M3CT0S**.
+Bezplatný pomocník do **Star Citizenu** pro Windows. Vytvořil **M3CT0S**. Dřív se jmenoval McFlightBuddy.
 
-**[Stáhnout McFlightBuddy.exe](https://github.com/M3CT0S/McFlightBuddy---Star-Citizen-companion/raw/main/McFlightBuddy.exe)** – jediný soubor, nic se neinstaluje.
+**[Stáhnout MEKTOS.exe](https://github.com/M3CT0S/McFlightBuddy---Star-Citizen-companion/raw/main/MEKTOS.exe)** – jediný soubor, nic se neinstaluje.
 
 ## Co umí
 
@@ -20,7 +20,7 @@ Bez panelu fungují varování, druhá obrazovka, klávesy i povely.
 
 ## První spuštění
 
-1. Dej `McFlightBuddy.exe` do vlastní složky.
+1. Dej `MEKTOS.exe` do vlastní složky.
 2. Ve hře: *Options → Comms, FOIP, VR & Head Tracking* → **Game Telemetry = Yes**, **Game Telemetry Actions = Yes**, **Local Services Access = Local Only**.
 3. Tamtéž klikni na **Game Telemetry Passphrase**, tím se heslo zkopíruje.
 4. V programu klikni na **Vložit heslo ze hry**. Heslo nikomu neposílej.
@@ -32,6 +32,8 @@ Program není digitálně podepsaný, takže Windows můžou před spuštěním 
 ## Aktualizace
 
 Program sám pozná novou verzi a nabídne ji žlutým tlačítkem. Stáhne ji až po kliknutí.
+
+Soubor `McFlightBuddy.exe` je tu jen pro aktualizaci starších verzí. Je stejný jako `MEKTOS.exe`.
 
 ## Soukromí
 

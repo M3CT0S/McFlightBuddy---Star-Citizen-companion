@@ -1,4 +1,4 @@
-﻿// PanelBridge – klavesy a joysticky ve hre, seznam joysticku, ovladani pipu.
+﻿// MEKTOS – klavesy a joysticky ve hre, seznam joysticku, ovladani pipu.
 // Hra si svoje prirazeni (actionmaps.xml) za behu prepisuje, proto do nej program nikdy nezapisuje.
 // Zmeny ulozi jako ovladaci profil do Controls\Mappings a nacte si ho hrac sam v nabidce hry.
 using System;
@@ -11,7 +11,7 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Xml;
 
-namespace PanelBridge
+namespace Mektos
 {
     // ---------- Joysticky pripojene k pocitaci ----------
     static class Joys
@@ -122,7 +122,7 @@ namespace PanelBridge
         public static string Group(string map) { int i = Array.IndexOf(groups, map); return i >= 0 && i % 2 == 0 ? groups[i + 1] : map; }
 
         // ---- slozka hry ----
-        public const string ProfileName = "McFlightBuddy", LayoutFile = "layout_McFlightBuddy_exported.xml", BackupFile = "layout_McFlightBuddy_zaloha_exported.xml";
+        public const string ProfileName = "MEKTOS", LayoutFile = "layout_MEKTOS_exported.xml", BackupFile = "layout_MEKTOS_zaloha_exported.xml", OldFile = "layout_McFlightBuddy_exported.xml";
         // prijme slozku LIVE, StarCitizen i primo user\client\0
         public static string Client(string dir)
         {
@@ -160,8 +160,9 @@ namespace PanelBridge
         static XmlDocument Load(string path) { var d = new XmlDocument { XmlResolver = null }; d.LoadXml(File.ReadAllText(path, Raw).TrimStart('\u00EF', '\u00BB', '\u00BF')); return d; }
         public static GameKeys Open(string client)
         {
-            var k = new GameKeys { Dir = client }; string maps = MapsIn(client), mine = Path.Combine(client, "Controls", "Mappings", LayoutFile);
-            if (File.Exists(mine) && File.GetLastWriteTimeUtc(mine) > File.GetLastWriteTimeUtc(maps)) { maps = mine; k.Pending = true; }
+            var k = new GameKeys { Dir = client }; string maps = MapsIn(client), dir = Path.Combine(client, "Controls", "Mappings"), mine = Path.Combine(dir, LayoutFile);
+            bool older = !File.Exists(mine); if (older) mine = Path.Combine(dir, OldFile); // profil ulozeny pred prejmenovanim programu
+            if (File.Exists(mine) && File.GetLastWriteTimeUtc(mine) > File.GetLastWriteTimeUtc(maps)) { maps = mine; if (older) k.Dirty = true; else k.Pending = true; } // stary se musi ulozit znovu pod novym jmenem
             k.Use(Load(maps)); return k;
         }
         public static GameKeys FromText(string xml) { var k = new GameKeys(); var d = new XmlDocument { XmlResolver = null }; d.LoadXml(xml); k.Use(d); return k; }
@@ -219,9 +220,9 @@ namespace PanelBridge
             {
                 var k = Open(dir); var done = new List<string>(); int left = 0;
                 foreach (var w in want) { if (ToCombo(k.Current(w.Value, false)) != null) continue; string free = k.Free(); if (free == null) { left++; continue; } k.Set(w.Value, false, free); done.Add(w.Key + ": " + Show(free, false)); }
-                if (done.Count == 0) { MessageBox.Show(own, left > 0 ? "Došly volné klávesy, zbytek nastav ručně v Klávesy ve hře." : k.Pending ? "Klávesy už jsou v uloženém profilu, jen ho načti ve hře:\nOptions → Keybindings → Control Profiles → McFlightBuddy." : "Žádná klávesa nechybí."); return; }
+                if (done.Count == 0) { MessageBox.Show(own, left > 0 ? "Došly volné klávesy, zbytek nastav ručně v Klávesy ve hře." : k.Pending ? "Klávesy už jsou v uloženém profilu, jen ho načti ve hře:\nOptions → Keybindings → Control Profiles → MEKTOS." : "Žádná klávesa nechybí."); return; }
                 if (MessageBox.Show(own, "Do profilu pro hru přidám volné klávesy:\n\n" + string.Join("\n", done.ToArray()) + "\n\nJoysticky se nezmění. Pokračovat?", Program.Title, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-                k.Save(); MessageBox.Show(own, "Hotovo. Teď profil jednou načti ve hře:\nOptions → Keybindings → Control Profiles → McFlightBuddy.");
+                k.Save(); MessageBox.Show(own, "Hotovo. Teď profil jednou načti ve hře:\nOptions → Keybindings → Control Profiles → MEKTOS.");
             }
             catch (UnauthorizedAccessException) { MessageBox.Show(own, "Windows nedovolil zápis do složky hry. Spusť program jako správce a zkus to znovu."); } catch (Exception ex) { MessageBox.Show(own, "Nepovedlo se to: " + ex.Message); }
         }
@@ -442,7 +443,7 @@ namespace PanelBridge
         }
         void Hint()
         {
-            info.Text = keys.Dirty ? "Máš neuložené změny." : keys.Pending ? "Profil je uložený. Ve hře ho načti: Options → Keybindings → Control Profiles → McFlightBuddy.\nNebo v konzoli příkazem vpravo. Zpátky tě vrátí profil McFlightBuddy_zaloha."
+            info.Text = keys.Dirty ? "Máš neuložené změny." : keys.Pending ? "Profil je uložený. Ve hře ho načti: Options → Keybindings → Control Profiles → MEKTOS.\nNebo v konzoli příkazem vpravo. Zpátky tě vrátí profil MEKTOS_zaloha."
                 : "Dvojklik na klávesu nebo joystick ho změní. Šedé je výchozí nastavení hry (podle verze 4.10).\nHra se nezmění, dokud v ní profil sám nenačteš.";
         }
         GameKeys.Act Cur { get { return grid.CurrentCell == null || keys == null ? null : grid.Rows[grid.CurrentCell.RowIndex].Tag as GameKeys.Act; } }
@@ -503,9 +504,22 @@ namespace PanelBridge
         {
             if (keys == null) return;
             try { keys.Save(); Hint(); }
-            catch (UnauthorizedAccessException) { MessageBox.Show(this, "Windows nedovolil zápis do složky hry. Spusť McFlightBuddy jako správce a zkus to znovu."); }
+            catch (UnauthorizedAccessException) { MessageBox.Show(this, "Windows nedovolil zápis do složky hry. Spusť MEKTOS jako správce a zkus to znovu."); }
             catch (IOException ex) { MessageBox.Show(this, "Uložení se nepovedlo: " + ex.Message); }
         }
+    }
+
+    // ---------- Znacka vlevo nahore ----------
+    class Brand : Control
+    {
+        readonly Image pic;
+        public Brand() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); var b = Program.Data("znacka.png"); if (b != null) pic = Image.FromStream(new MemoryStream(b)); AccessibleName = Program.Title; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.Clear(Theme.Back); if (pic == null) { TextRenderer.DrawText(g, Program.Title, Font, ClientRectangle, Theme.Text, TextFormatFlags.VerticalCenter); return; }
+            float k = Math.Min((float)Width / pic.Width, (float)Height / pic.Height); g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality; g.DrawImage(pic, 0, (Height - pic.Height * k) / 2, pic.Width * k, pic.Height * k);
+        }
+        protected override void Dispose(bool all) { if (all && pic != null) pic.Dispose(); base.Dispose(all); }
     }
 
     // ---------- Sbalitelna cast hlavniho okna ----------

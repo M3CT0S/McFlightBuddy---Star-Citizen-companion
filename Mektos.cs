@@ -1,4 +1,4 @@
-﻿// PanelBridge - Logitech/Saitek Pro Flight Switch Panel -> Star Citizen (oficialni telemetrie hry, nebo klavesnice)
+﻿// MEKTOS - Logitech/Saitek Pro Flight Switch Panel -> Star Citizen (oficialni telemetrie hry, nebo klavesnice)
 // Kompiluje se i prekladacem, ktery je soucasti Windows (viz sestavit.bat), proto jen syntaxe C# 5.
 using System;
 using System.Collections.Concurrent;
@@ -14,13 +14,13 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyTitle("McFlightBuddy")]
-[assembly: System.Reflection.AssemblyProduct("McFlightBuddy")]
+[assembly: System.Reflection.AssemblyTitle("MEKTOS")]
+[assembly: System.Reflection.AssemblyProduct("MEKTOS")]
 [assembly: System.Reflection.AssemblyCompany("M3CT0S")]
-[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
 
-namespace PanelBridge
+namespace Mektos
 {
     // ---------- Mapovani ----------
     enum OutMode { Game, Keyboard }
@@ -102,7 +102,7 @@ namespace PanelBridge
         }
         public override string ToString()
         {
-            var sb = new StringBuilder("; Rozložení McFlightBuddy. Po uložení souboru ho běžící program sám načte.\r\n; Část = poloha otočného knoflíku, SPOLECNE platí všude, kde není nic jiného. \"-\" = nic nedělá.\r\n");
+            var sb = new StringBuilder("; Rozložení MEKTOS. Po uložení souboru ho běžící program sám načte.\r\n; Část = poloha otočného knoflíku, SPOLECNE platí všude, kde není nic jiného. \"-\" = nic nedělá.\r\n");
             foreach (var layer in Layers)
             {
                 sb.Append("\r\n[" + layer + "]\r\n");
@@ -204,7 +204,7 @@ TAXI_OFF=v_salvage_focus_fracture
 
         public static string DefaultPath
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PanelBridge", "nastaveni.ini"); }
+            get { return Path.Combine(Program.DataDir, "nastaveni.ini"); }
         }
 
         public void Save(string path)
@@ -702,7 +702,7 @@ TAXI_OFF=v_salvage_focus_fracture
             Send(4, 0, 0, new byte[] { 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0 }); // bez tabulky hlavicek, bez push
             var h = new List<byte>();
             string[] hd = { ":method", "POST", ":scheme", "http", ":path", "/sc.game.telemetry.v1.GameTelemetryService/" + method, ":authority", "127.0.0.1:" + port,
-                            "content-type", "application/grpc", "te", "trailers", "user-agent", "PanelBridge/2", "authorization", "Bearer " + pass };
+                            "content-type", "application/grpc", "te", "trailers", "user-agent", "MEKTOS/1", "authorization", "Bearer " + pass };
             for (int i = 0; i < hd.Length; i += 2) { h.Add(0x10); Str(h, hd[i]); Str(h, hd[i + 1]); }
             Send(1, 4, 1, h.ToArray());
             var body = new byte[request.Length + 5];
@@ -1785,9 +1785,9 @@ TAXI_OFF=v_salvage_focus_fracture
             cbLayer.DropDownStyle = ComboBoxStyle.DropDownList; cbLayer.SetBounds(190, 40, 240, 24); cbLayer.Items.AddRange(Plan.LayerTitles); cbLayer.SelectedIndex = 0;
             var lbHint = new Label { Text = "Šedé = ze společného", ForeColor = Theme.Dim }; lbHint.SetBounds(440, 44, 168, 20);
             cbLayer.SelectedIndexChanged += delegate { view = Plan.Layers[cbLayer.SelectedIndex]; ShowActions(); };
-            lbPanel.SetBounds(400, 10, 170, 20); lbPanel.Text = "○ Bez Switch Panelu"; lbPanel.ForeColor = Theme.Dim; lbJoy.SetBounds(12, 34, 500, 20); lbJoy.ForeColor = Theme.Dim; lbJoy.AutoEllipsis = true;
+            lbPanel.SetBounds(216, 34, 170, 20); lbPanel.Text = "○ Bez Switch Panelu"; lbPanel.ForeColor = Theme.Dim; lbJoy.SetBounds(392, 34, 336, 20); lbJoy.ForeColor = Theme.Dim; lbJoy.AutoEllipsis = true;
             btShow.SetBounds(572, 5, 156, 26); btShow.Click += delegate { cfg.Opt["panelui"] = !cfg.Opt["panelui"]; SaveCfg(); Arrange(); };
-            lbOut.SetBounds(12, 10, 380, 20);
+            lbOut.SetBounds(216, 10, 350, 20); lbOut.AutoEllipsis = true;
             leds.SetBounds(736, 8, 112, 36); new ToolTip().SetToolTip(leds, "Kontrolky na panelu: levá, příďová, pravá");
             rbKey.Text = "Klávesnice (záloha)"; rbKey.SetBounds(400, 8, 150, 24); rbKey.Checked = cfg.Mode == OutMode.Keyboard;
             rbJoy.Text = "Přímé spojení se hrou"; rbJoy.SetBounds(12, 8, 170, 24); rbJoy.Checked = cfg.Mode == OutMode.Game;
@@ -1825,7 +1825,7 @@ var mn = new ContextMenuStrip();
             var btDef = new Button { Text = "Výchozí" }; btDef.SetBounds(742, 5, 90, 28);
             var btAdmin = new Button { Text = "Spustit jako správce" }; btAdmin.SetBounds(130, 40, 160, 28);
             btAdmin.Visible = !IsAdmin();
-            bar.Controls.AddRange(new Control[] { lbOut, lbPanel, btShow, lbJoy, leds, btUpdate });
+            var brand = new Brand(); brand.SetBounds(12, 12, 188, 36); bar.Controls.AddRange(new Control[] { btUpdate, brand, lbOut, lbPanel, btShow, lbJoy, leds });
             conn.Body.Controls.AddRange(new Control[] { rbJoy, btPass, rbKey, cbGame, btPause, btAdmin });
             tools.Body.Controls.AddRange(new Control[] { btKeys, btWeb, btAv, btCk, lbCk });
             top.Controls.AddRange(new Control[] { cbDemo, btTest, btClear, btDef, lbLayer, cbLayer, lbHint });
@@ -1962,8 +1962,8 @@ var mn = new ContextMenuStrip();
             }
             catch (IOException) { } // soubor se prave zapisuje, zkusi se za sekundu znovu
         }
-        // Novy program lze polozit vedle jako PanelBridge.new.exe, vymeni se az po kliknuti
-        static string NewExe { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "McFlightBuddy.new.exe"); } }
+        // Novy program lze polozit vedle jako MEKTOS.new.exe, vymeni se az po kliknuti
+        static string NewExe { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "MEKTOS.new.exe"); } }
         void Update2()
         {
             string me = Application.ExecutablePath, old = me + ".old";
@@ -2131,6 +2131,7 @@ var mn = new ContextMenuStrip();
     static class Updater
     {
         public static string Base = "https://raw.githubusercontent.com/M3CT0S/McFlightBuddy---Star-Citizen-companion/";
+        const string Next = "https://raw.githubusercontent.com/M3CT0S/MEKTOS/"; // kdyby se repozitar prejmenoval
         public static Version Mine { get { return typeof(Updater).Assembly.GetName().Version; } }
 
         // verze.txt: 1. radek verze, 2. SHA-256 programu, 3. co je noveho
@@ -2150,11 +2151,17 @@ var mn = new ContextMenuStrip();
             System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072;
             using (var w = new System.Net.WebClient()) return w.DownloadData(Base + path);
         }
-        public static Release Check() { return Parse(Encoding.UTF8.GetString(Get("main/verze.txt")), Mine); }
+        public static Release Check()
+        {
+            byte[] b;
+            try { b = Get("main/verze.txt"); }
+            catch (System.Net.WebException ex) { var w = ex.Response as System.Net.HttpWebResponse; if (w == null || (int)w.StatusCode != 404 || Base == Next) throw; string was = Base; Base = Next; try { b = Get("main/verze.txt"); } catch { Base = was; throw; } }
+            return Parse(Encoding.UTF8.GetString(b), Mine);
+        }
         // Ulozi se jen soubor, ktery presne odpovida otisku z verze.txt
         public static void Download(Release r, string target)
         {
-            var b = Get("main/McFlightBuddy.exe"); string h;
+            var b = Get("main/MEKTOS.exe"); string h;
             using (var sha = new SHA256Managed()) h = BitConverter.ToString(sha.ComputeHash(b)).Replace("-", "").ToLowerInvariant();
             if (h != r.Hash) throw new InvalidDataException("stažený soubor nesouhlasí s otiskem, zkus to později.");
             string part = target + ".part"; File.WriteAllBytes(part, b);
@@ -2164,7 +2171,7 @@ var mn = new ContextMenuStrip();
 
     static class Program
     {
-        public const string Title = "McFlightBuddy v1";
+        public const string Title = "MEKTOS";
         // ikona je primo v programu; kdyz ji nekdo sestavi bez ni, zustane bezna
         public static byte[] Data(string name)
         {
@@ -2172,12 +2179,20 @@ var mn = new ContextMenuStrip();
         }
         static Icon ico; static bool icoDone;
         public static Icon Ico { get { if (!icoDone) { icoDone = true; try { var b = Data("ikona.ico"); if (b != null) ico = new Icon(new MemoryStream(b)); } catch (Exception ex) { Trace("ikona: " + ex.Message); } } return ico; } }
-        // Program se driv jmenoval PanelBridge: jednou prejmenuje sam sebe a spusti se pod novym jmenem.
-        // Nastaveni a heslo zustavaji ve slozce %APPDATA%\PanelBridge, aby se o ne nikdo neprisel.
+        // Nastaveni, heslo a povely. Driv slozka PanelBridge, jednou se prejmenuje; kdyz to nejde, pouziva se dal ta stara.
+        static string dataDir;
+        public static string DataDir { get { if (dataDir == null) dataDir = Pick(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)); return dataDir; } }
+        public static string Pick(string root)
+        {
+            string now = Path.Combine(root, "MEKTOS"), was = Path.Combine(root, "PanelBridge");
+            if (Directory.Exists(now) || !Directory.Exists(was)) return now;
+            try { Directory.Move(was, now); return now; } catch (IOException) { return was; } catch (UnauthorizedAccessException) { return was; }
+        }
+        // Program se driv jmenoval PanelBridge a McFlightBuddy: jednou prejmenuje sam sebe a spusti se pod novym jmenem.
         static bool Renamed()
         {
-            string me = Application.ExecutablePath, name = Path.Combine(Path.GetDirectoryName(me), "McFlightBuddy.exe");
-            if (!string.Equals(Path.GetFileName(me), "PanelBridge.exe", StringComparison.OrdinalIgnoreCase)) return false;
+            string me = Application.ExecutablePath, name = Path.Combine(Path.GetDirectoryName(me), "MEKTOS.exe"), file = Path.GetFileName(me).ToLowerInvariant();
+            if (file != "panelbridge.exe" && file != "mcflightbuddy.exe") return false;
             try { if (File.Exists(name)) File.Delete(name); File.Move(me, name); } catch (Exception ex) { Trace("prejmenovani: " + ex.Message); return false; }
             try { File.Delete(me + ".old"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             try { Process.Start(new ProcessStartInfo(name) { UseShellExecute = true }); return true; } catch (Exception ex) { Trace("prejmenovani: " + ex.Message); try { File.Move(name, me); } catch (IOException) { } return false; }
@@ -2186,7 +2201,7 @@ var mn = new ContextMenuStrip();
         public static bool TakeSingle() { bool created; single = new Mutex(true, "PanelBridge_SwitchPanel", out created); return created; }
         public static void ReleaseSingle() { if (single != null) { single.Dispose(); single = null; } }
 
-        // Zapis prubehu startu vedle programu, kdyz to nejde, tak do %APPDATA%\PanelBridge
+        // Zapis prubehu startu vedle programu, kdyz to nejde, tak do %APPDATA%\MEKTOS
         static string logPath;
         public static void Trace(string text)
         {
@@ -2198,7 +2213,7 @@ var mn = new ContextMenuStrip();
                     try { File.WriteAllText(logPath, "", Encoding.UTF8); }
                     catch
                     {
-                        string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PanelBridge");
+                        string d = DataDir;
                         Directory.CreateDirectory(d); logPath = Path.Combine(d, "prubeh.txt"); File.WriteAllText(logPath, "", Encoding.UTF8);
                     }
                 }
@@ -2209,7 +2224,7 @@ var mn = new ContextMenuStrip();
         static void Fatal(object ex)
         {
             Trace("CHYBA: " + ex);
-            Native.MessageBoxW(IntPtr.Zero, "McFlightBuddy narazil na chybu. Podrobnosti jsou v souboru:\n" + logPath + "\n\n" + ex, Title, 0x10);
+            Native.MessageBoxW(IntPtr.Zero, "MEKTOS narazil na chybu. Podrobnosti jsou v souboru:\n" + logPath + "\n\n" + ex, Title, 0x10);
         }
 
         [STAThread]
@@ -2230,7 +2245,7 @@ var mn = new ContextMenuStrip();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (Path.DirectorySeparatorChar == '\\' && Renamed()) return 0;
-            if (!TakeSingle()) { Trace("uz bezi"); MessageBox.Show("McFlightBuddy už běží. Najdeš ho na hlavním panelu, nebo ho ukonči ve Správci úloh."); return 1; }
+            if (!TakeSingle()) { Trace("uz bezi"); MessageBox.Show("MEKTOS už běží. Najdeš ho na hlavním panelu, nebo ho ukonči ve Správci úloh."); return 1; }
             Trace("vytvarim okno");
             var f = new MainForm();
             f.Shown += delegate { Trace("okno zobrazeno"); };
@@ -2289,7 +2304,7 @@ var mn = new ContextMenuStrip();
             Func<string, GameKeys.Act> ac = delegate(string id) { return GameKeys.All.Find(x => x.Name == id); }; var rs = ac("v_engineering_assignment_reset"); var wi = ac("v_engineering_assignment_weapons_increase");
             Eq("klavesy: cteni", "f8|–|J2: tlačítko 5", gk.Current(rs, false) + "|" + GameKeys.Show(gk.Current(rs, true), true) + "|" + GameKeys.Show(gk.Current(ac("v_power_toggle"), true), true));
             gk.Set(rs, false, GameKeys.ToGame("LAlt+Num5")); gk.Set(rs, true, "js1_hat1_up"); gk.Set(wi, false, ""); string lay = gk.Layout(); var g2 = GameKeys.FromText(lay);
-            Eq("klavesy: zmena a profil", "lalt+np_5|js1_hat1_up||True|True|True", g2.Current(rs, false) + "|" + g2.Current(rs, true) + "|" + g2.Current(wi, false) + "|" + lay.Contains("profileName=\"McFlightBuddy\"") + "|" + lay.Contains("input=\"js2_button5\" multiTap=\"2\"") + "|" + lay.Contains("input=\"kb1_ \""));
+            Eq("klavesy: zmena a profil", "lalt+np_5|js1_hat1_up||True|True|True", g2.Current(rs, false) + "|" + g2.Current(rs, true) + "|" + g2.Current(wi, false) + "|" + lay.Contains("profileName=\"MEKTOS\"") + "|" + lay.Contains("input=\"js2_button5\" multiTap=\"2\"") + "|" + lay.Contains("input=\"kb1_ \""));
             Eq("klavesy: stejna", "v_engineering_assignment_shields_max", GameKeys.FromText("<ActionMaps/>").Same(ac("v_engineering_assignment_shields_increase"), false)[0].Name);
             string gd = Path.Combine(Path.GetTempPath(), "pbkeys" + Guid.NewGuid().ToString("N")), pd = Path.Combine(gd, "Profiles", "default"); Directory.CreateDirectory(pd); File.WriteAllText(Path.Combine(pd, "actionmaps.xml"), "<ActionMaps><ActionProfiles version=\"1\" profileName=\"default\"><actionmap name=\"spaceship_power\"/></ActionProfiles></ActionMaps>"); File.SetLastWriteTimeUtc(Path.Combine(pd, "actionmaps.xml"), DateTime.UtcNow.AddHours(-1));
             string orig = File.ReadAllText(Path.Combine(pd, "actionmaps.xml")); var g3 = GameKeys.Open(GameKeys.Find(gd)); g3.Set(rs, false, "f9"); g3.Save(); var g4 = GameKeys.Open(gd); Eq("klavesy: ulozeni", "f9 True f8 True", g4.Current(rs, false) + " " + g4.Pending + " " + GameKeys.OpenLive(gd).Current(rs, false) + " " + (orig == File.ReadAllText(Path.Combine(pd, "actionmaps.xml")) && File.Exists(Path.Combine(gd, "Controls", "Mappings", GameKeys.BackupFile)))); Directory.Delete(gd, true);
@@ -2311,6 +2326,8 @@ var mn = new ContextMenuStrip();
             string sw = "; knoflik: OFF L R BOTH START\r\n[SPOLECNE]\r\nROT_L=v_set_scan_mode\r\nROT_R=auto_quantum\r\n[L]\r\nSTROBE_ON=v_invoke_ping\r\n[R]\r\nSTROBE_ON=-\r\n"; var up = Plan.Parse(Plan.Repair(sw)); string good = up.ToString();
             Eq("knoflik: navrat L a R", "v_set_scan_mode auto_quantum v_invoke_ping - True", up.Get("R", "ROT_R") + " " + up.Get("L", "ROT_L") + " " + up.Get("R", "STROBE_ON") + " " + up.Get("L", "STROBE_ON") + " " + (Plan.Repair(good) == good));
             Eq("obrazek: knoflik", "OFF L START ", PanelView.KnobAt(1 << 13) + " " + PanelView.KnobAt(1 << 15 | 3) + " " + PanelView.KnobAt(1 << 17) + " " + PanelView.KnobAt(-1));
+            string ar = Path.Combine(Path.GetTempPath(), "mektos_" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(Path.Combine(ar, "PanelBridge")); File.WriteAllText(Path.Combine(ar, "PanelBridge", "nastaveni.ini"), "a");
+            string an = Program.Pick(ar); Eq("prejmenovani: nastaveni", "MEKTOS True False MEKTOS", Path.GetFileName(an) + " " + File.Exists(Path.Combine(an, "nastaveni.ini")) + " " + Directory.Exists(Path.Combine(ar, "PanelBridge")) + " " + Path.GetFileName(Program.Pick(ar))); Directory.Delete(ar, true);
             string cf = Path.GetTempFileName(); File.Delete(cf); var cs = new Commands(cf); for (int i = 0; i < 3; i++) for (int t3 = 0; t3 < 3; t3++) cs.All[i].Prints.Add(Speech.Print(say3(i + 1, 1 + t3 * 0.08, i * 10 + t3))); cs.Save(); cs = new Commands(cf); File.Delete(cf);
             string res = "", wy; for (int i = 0; i < 3; i++) { var m3 = cs.Match(Speech.Print(say3(i + 1, 1.12, 77 + i)), out wy); res += (m3 == null ? "?" : m3.Name) + " "; } Eq("povely: poznani po ulozeni", "Zbraně Rakety Skenování", res.Trim()); Eq("povely: ticho", "True", (Speech.Print(say3(0, 1, 5)) == null).ToString());
             int na = 0; foreach (var x in new Commands(null).All) if (Commands.Title(x.Action) == x.Action) na++; Eq("povely: vychozi akce existuji", "0 True", na + " " + Commands.Banned("key:spaceship_general|v_self_destruct"));
