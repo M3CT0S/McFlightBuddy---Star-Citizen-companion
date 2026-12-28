@@ -1,3 +1,3 @@
-1.7
-f50f78e735a1b6acd4d13f3d19d8e8377d1ccf6f5e6171857a1764040ca02470
-Upravit overlay, rychlost skoku, výška, zranění, alarm bez helmy, info o cíli skoku
+1.7.1
+452dfb49141e40a32de21ea953a3836926aeb8522419c0f67756e2761023499f
+odměny u sledovaného kontraktu

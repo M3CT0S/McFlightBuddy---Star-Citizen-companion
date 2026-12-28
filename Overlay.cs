@@ -133,6 +133,49 @@ namespace Mektos
         }
     }
 
+    // ---------- Odmeny kontraktu (Star Citizen Wiki) ----------
+    // Hra posila cislo druhu kontraktu, databaze k nemu zna reputaci, predmety, blueprinty a nekdy i pevnou castku.
+    class Missions
+    {
+        public class Info { public string Money = "", Rep = "", Items = "", Foes = ""; public List<string> Prints = new List<string>(); }
+        readonly Dictionary<string, Info> done = new Dictionary<string, Info>(); readonly Dictionary<string, DateTime> tried = new Dictionary<string, DateTime>();
+        static readonly System.Text.RegularExpressions.Regex guid = new System.Text.RegularExpressions.Regex("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        static void Names(object o, List<string> into)
+        {
+            var l = o as List<object>; if (l != null) { foreach (var x in l) Names(x, into); return; } var d = o as Dictionary<string, object>; if (d == null) return;
+            foreach (var k in d) { string s = k.Value as string; if (s != null) { if ((k.Key == "name" || k.Key == "output_name") && s != "" && s.IndexOf('_') < 0 && !into.Contains(s)) into.Add(s); } else Names(k.Value, into); }
+        }
+        static string Span(double a, double b) { return b > a && a > 0 ? a.ToString("N0") + " až " + b.ToString("N0") : Math.Max(a, b).ToString("N0"); }
+        public static Info Read(string json)
+        {
+            var m = Json.At(Json.Parse(json), "data"); var i = new Info(); double a = Json.Num(m, "reward_min"), b = Json.Num(m, "reward_max"); if (a > 0 || b > 0) i.Money = Span(a, b) + " aUEC";
+            var p = new List<string>(); foreach (var x in Json.List(m, "reputation_gained")) if (Json.Num(x, "amount") > 0) p.Add("+" + Json.Num(x, "amount").ToString("N0") + " " + Json.Str(x, "faction")); i.Rep = string.Join(", ", p.ToArray()); p.Clear();
+            foreach (var x in Json.List(m, "reward_items")) { var n = new List<string>(); Names(x, n); if (n.Count > 0) p.Add(Math.Max(1, Json.Num(x, "amount")).ToString("0") + "× " + n[0]); } i.Items = string.Join(", ", p.ToArray());
+            a = Json.Num(m, "enemy_count_min"); b = Json.Num(m, "enemy_count_max"); if (a > 0 || b > 0) i.Foes = Span(a, b); Names(Json.At(m, "blueprints"), i.Prints); return i;
+        }
+        public Info Get(string id, DateTime now)
+        {
+            if (!guid.IsMatch(id)) return null; id = id.ToLowerInvariant();
+            lock (done) { Info i; if (done.TryGetValue(id, out i)) return i; DateTime t; if (tried.TryGetValue(id, out t) && (now - t).TotalMinutes < 10) return null; tried[id] = now; }
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    string f = "mise-" + id + ".json", p = Net.Cache(f), t; if (File.Exists(p) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(p)).TotalDays < 14) t = File.ReadAllText(p, Encoding.UTF8); else { t = Net.Get("https://api.star-citizen.wiki/api/missions/" + id); Read(t); Net.Keep(f, t); }
+                    var i = Read(t); lock (done) done[id] = i;
+                }
+                catch (Exception ex) { Program.Trace("kontrakt: " + ex.Message); }
+            });
+            return null;
+        }
+        // blueprinty: kolik jich muze padnout a kolik z nich hraci chybi
+        public static List<string[]> Lines(Info i, ICollection<string> have)
+        {
+            var o = new List<string[]>(); if (i == null) return o; o.Add(new[] { "Odměna", i.Money == "" ? "částku ukáže mobiGlas" : i.Money }); if (i.Items != "") o.Add(new[] { "Předměty", i.Items }); if (i.Rep != "") o.Add(new[] { "Reputace", i.Rep }); if (i.Foes != "") o.Add(new[] { "Nepřátel", i.Foes });
+            if (i.Prints.Count > 0) { var miss = new List<string>(); foreach (var p in i.Prints) if (!have.Contains(p)) miss.Add(p); o.Add(new[] { "Blueprint", "možných " + i.Prints.Count + (miss.Count == 0 ? ", máš všechny" : ", chybí ti " + miss.Count + ": " + string.Join(", ", miss.GetRange(0, Math.Min(3, miss.Count)).ToArray()) + (miss.Count > 3 ? "…" : "")) }); } return o;
+        }
+    }
+
     // ---------- Co overlay prave ukazuje ----------
     class HudData
     {
@@ -140,11 +183,12 @@ namespace Mektos
         public List<TimeBoard.Line> Timers = new List<TimeBoard.Line>();
         public bool Alt; public double Height, Climb; public string Sea = ""; public bool Danger; public int Leds; public bool Air, Blink;
         public List<string[]> Hurt = new List<string[]>(); // kde, tier, postih
-        public string Contract = "", Giver = "", Goal = "", Count = "", Ends = ""; public string DName = ""; public List<string[]> DLines = new List<string[]>();
+        public string Contract = "", Giver = "", Goal = "", Count = "", Ends = ""; public List<string[]> CLines = new List<string[]>(); public string DName = ""; public List<string[]> DLines = new List<string[]>();
         public static HudData Sample()
         {
             var d = new HudData { Jump = true, JDest = "MIC-L1 Shallow Frontier Station", JTime = "2:44", JDist = "12,5 Gm", JSpeed = "283 Mm/s", JDone = .35, Alt = true, Height = 1240, Climb = -34, Sea = "od moře 2 480 m", Leds = 1 | 2 | 16 | 4, Air = true, Blink = true, Contract = "Protection against Radcliff", Giver = "Citizens for Prosperity", Goal = "Defeat Hostile Ships", Count = "1 / 3", Ends = "zbývá 42:10", DName = "MIC-L1 Shallow Frontier Station" };
             d.Timers.Add(new TimeBoard.Line { Name = "Tisk karty", Time = "12:34", Done = .6 }); d.Timers.Add(new TimeBoard.Line { Name = "Stileron", Time = "hotovo", Done = 1, Ready = true }); d.Hurt.Add(new[] { "Pravá ruka", "T3", "víc se třese mířidlo, slabší úder · kterékoli lůžko" });
+            d.CLines.Add(new[] { "Odměna", "částku ukáže mobiGlas" }); d.CLines.Add(new[] { "Předměty", "4× MG Scrip" }); d.CLines.Add(new[] { "Reputace", "+200 Foxwell Enforcement" }); d.CLines.Add(new[] { "Nepřátel", "15 až 21" }); d.CLines.Add(new[] { "Blueprint", "možných 23, chybí ti 21: Frost-Star SL, Frost-Star, Fridan…" });
             d.DLines.Add(new[] { "Kde", "Stanton, microTech Lagrange Point 1" }); d.DLines.Add(new[] { "Služby", "rafinerie, klinika, tankování, opravy" }); d.DLines.Add(new[] { "Součástky", "chladiče, štíty, kvantové pohony" }); d.DLines.Add(new[] { "Koupíš", "Agricium 2 310, Gold 5 820" }); d.DLines.Add(new[] { "Vykupují", "Stileron 9 400, Titanium 8 300" }); return d;
         }
     }
@@ -179,8 +223,9 @@ namespace Mektos
                 Helmet(g, 12, 8, 1, d.Blink ? red : Color.FromArgb(90, 30, 32)); T(g, "Dusíš se", 17, true, red, 58, 6, w - 66, 22, 0, false); T(g, "Nasaď helmu", 13, false, Theme.Text, 58, 27, w - 66, 20, 0, false); } },
             new HudItem { Id = "inj", Opt = "hudinj", Name = "Zranění", W = 330, X = .015, Y = .72, H = d => 10 + 42 * Math.Max(1, d.Hurt.Count), Live = d => d.Hurt.Count > 0, Key = delegate(HudData d) { string k = ""; foreach (var x in d.Hurt) k += x[0] + x[1]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
                 int y = 5; foreach (var x in d.Hurt) { T(g, x[0], 14, true, Theme.Text, 12, y, 150, 22, 0, false); T(g, x[1], 14, true, x[1] == "T3" ? Theme.Warn : red, w - 62, y, 50, 22, 2, false); T(g, x[2], 12, false, red, 12, y + 20, w - 24, 18, 0, false); y += 42; } } },
-            new HudItem { Id = "con", Opt = "hudcon", Name = "Sledovaný kontrakt", W = 300, X = .985, Y = .5, H = d => 92, Live = d => d.Contract != "", Key = d => d.Contract + d.Goal + d.Count + d.Ends, Paint = delegate(Graphics g, HudData d, int w, int h) {
-                T(g, d.Contract, 14, true, Theme.Text, 12, 6, w - 24, 22, 0, false); T(g, d.Goal, 13, false, blue, 12, 28, w - 24, 36, 0, true); T(g, d.Giver, 12, false, Theme.Dim, 12, 66, w - 150, 20, 0, false); T(g, d.Count + (d.Ends == "" ? "" : "   " + d.Ends), 12, true, Theme.Text, w - 152, 66, 140, 20, 2, false); } },
+            new HudItem { Id = "con", Opt = "hudcon", Name = "Sledovaný kontrakt", W = 320, X = .985, Y = .5, H = delegate(HudData d) { int h = 92; foreach (var x in d.CLines) h += Lines(x[1], 34) * 17 + 3; return h + (d.CLines.Count > 0 ? 6 : 0); }, Live = d => d.Contract != "", Key = delegate(HudData d) { string k = d.Contract + d.Goal + d.Count + d.Ends; foreach (var x in d.CLines) k += x[1]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
+                T(g, d.Contract, 14, true, Theme.Text, 12, 6, w - 24, 22, 0, false); T(g, d.Goal, 13, false, blue, 12, 28, w - 24, 36, 0, true); T(g, d.Giver, 12, false, Theme.Dim, 12, 66, w - 150, 20, 0, false); T(g, d.Count + (d.Ends == "" ? "" : "   " + d.Ends), 12, true, Theme.Text, w - 152, 66, 140, 20, 2, false);
+                int y = 92; if (d.CLines.Count > 0) using (var p = new Pen(line)) g.DrawLine(p, 12, y - 2, w - 12, y - 2); foreach (var x in d.CLines) { int n = Lines(x[1], 34) * 17; T(g, x[0], 12, false, Theme.Dim, 12, y + 2, 74, 17, 0, true); T(g, x[1], 12, false, Theme.Text, 86, y + 2, w - 94, n + 2, 0, true); y += n + 3; } } },
             new HudItem { Id = "dest", Opt = "huddest", Name = "Co je v cíli skoku", W = 360, X = .015, Y = .3, H = delegate(HudData d) { int h = 40; foreach (var x in d.DLines) h += Lines(x[1], 40) * 17 + 4; return h; }, Live = d => d.DLines.Count > 0, Key = delegate(HudData d) { string k = d.DName; foreach (var x in d.DLines) k += x[1]; return k; }, Paint = delegate(Graphics g, HudData d, int w, int h) {
                 T(g, d.DName, 15, true, blue, 12, 6, w - 24, 24, 0, false); int y = 34; foreach (var x in d.DLines) { int n = Lines(x[1], 40) * 17; T(g, x[0], 12, false, Theme.Dim, 12, y, 74, 17, 0, true); T(g, x[1], 12, false, Theme.Text, 86, y, w - 96, n + 2, 0, true); y += n + 4; } } } };
     }

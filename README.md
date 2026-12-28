@@ -40,7 +40,7 @@ Soubor `McFlightBuddy.exe` je tu jen pro aktualizaci starších verzí. Je stejn
 
 ## Soukromí
 
-Používá oficiální telemetrii hry, nečte její paměť. Data ze hry ani zvuk z mikrofonu nikam neposílá. Pro domovskou obrazovku a blueprinty čte soubor `Game.log`, jen na tvém PC a jde to vypnout. Na internet se připojuje kvůli nové verzi a času hangáru (GitHub) a stahuje veřejná data: z UEX ceny, stanice a zboží (pro záložku Komodity a prvek overlaye Co je v cíli skoku), ze Star Citizen Wiki seznam blueprintů po otevření záložky.
+Používá oficiální telemetrii hry, nečte její paměť. Data ze hry ani zvuk z mikrofonu nikam neposílá. Pro domovskou obrazovku a blueprinty čte soubor `Game.log`, jen na tvém PC a jde to vypnout. Na internet se připojuje kvůli nové verzi a času hangáru (GitHub) a stahuje veřejná data: z UEX ceny, stanice a zboží (pro záložku Komodity a prvek overlaye Co je v cíli skoku), ze Star Citizen Wiki seznam blueprintů po otevření záložky a odměny sledovaného kontraktu (když je ten prvek zapnutý, pošle se jí číslo druhu kontraktu, nic o tobě).
 
 ## Kontakt
 

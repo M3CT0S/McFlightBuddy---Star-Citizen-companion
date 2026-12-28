@@ -22,7 +22,7 @@ namespace Mektos
         public bool Actor, Ship, Seated, OnFoot, Landed, Armistice, ShieldGen, InGame; public string Class = "", Name = "", Place = "", Dest = "", Contract = "", Objective = "";
         public GearState Gear; public int Nav, Q, OpMode, Crime, ObjDone, ObjTotal, Decoy, Noise; public long Uec;
         public double Speed, H2 = double.NaN, QFuel = double.NaN, Alt = double.NaN, Radar = double.NaN, Shield = double.NaN, Hull = double.NaN, Spool, Calib, Eta = double.NaN, Dist = double.NaN;
-        public double Health = double.NaN, Oxygen = double.NaN, Hunger = double.NaN, Thirst = double.NaN, Temp = double.NaN, Outside = double.NaN, Gravity = double.NaN, Pressure = double.NaN, Vsi = double.NaN; public bool? Breath; public string Giver = ""; public long EndsAt;
+        public double Health = double.NaN, Oxygen = double.NaN, Hunger = double.NaN, Thirst = double.NaN, Temp = double.NaN, Outside = double.NaN, Gravity = double.NaN, Pressure = double.NaN, Vsi = double.NaN; public bool? Breath; public string Giver = "", ContractId = ""; public long EndsAt;
 
         static double Ratio(Pb p, int field)
         {
@@ -74,7 +74,7 @@ namespace Mektos
                     Pb c = a.Sub(7), de = c == null ? null : c.Sub(2) ?? contract; // podrobnosti hra posle jen jednou, dal plati ty posledni
                     if (de != null)
                     {
-                        s.Contract = de.Str(2); s.Giver = de.Str(3); s.EndsAt = de.Int(7); s.ObjDone = (int)de.Int(5); s.ObjTotal = (int)de.Int(6);
+                        s.Contract = de.Str(2); s.Giver = de.Str(3); s.ContractId = de.Str(1); s.EndsAt = de.Int(7); s.ObjDone = (int)de.Int(5); s.ObjTotal = (int)de.Int(6);
                         Pb o = de.Sub(4); if (o != null) s.Objective = o.Str(1);
                     }
                 }

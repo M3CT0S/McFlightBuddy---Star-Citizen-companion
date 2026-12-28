@@ -144,7 +144,9 @@ a ostatním prvkům. Šipky posouvají o 1 px, se Shiftem o 10. Esc nebo Hotovo 
                      Zmizí po použití lůžka nebo po smrti.
   Co je v cíli skoku služby, součástky a komodity podle UEX. U planet a měsíců prostředí;
                      čísla si program naměří sám, až tam vystoupíš.
-  Sledovaný kontrakt název, úkol, postup a zbývající čas. Odměnu a vzdálenost hra neposílá.
+  Sledovaný kontrakt název, úkol, postup a zbývající čas. K tomu reputace, předměty, počet
+                     nepřátel a blueprinty, které ti chybí (Star Citizen Wiki). Částku v aUEC
+                     zná jen u některých, vzdálenost hra neposílá.
   Kontrolky          stejné barvy a blikání jako na Switch Panelu, pro ty, co ho nemají
 Kontrakt a kontrolky jsou na začátku vypnuté.
 
