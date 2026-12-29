@@ -20,7 +20,7 @@ Bezplatný pomocník do **Star Citizenu** pro Windows. Vytvořil **M3CT0S**. Dř
 - **Kontrakty a lov blueprintů:** přehled přijatých kontraktů, co lovíš, kolik materiálu chybí a které mise blueprint dávají
 - **Komodity a blueprinty:** ceny z [UEX](https://uexcorp.space), přehled získaných blueprintů podle [Star Citizen Wiki](https://star-citizen.wiki)
 - **Hlasové povely** s tlačítkem pro mluvení, zpracované jen na tvém PC
-- **Rádio** s frekvencemi: každá má vlastní tlačítko, hlasitost i ucho. Připojíš se pozvánkou od toho, kdo má server.
+- **Rádio** s frekvencemi: každá má vlastní tlačítko, hlasitost i ucho. Připojíš se pozvánkou od toho, kdo má server, i na běžný server Mumble (1.4 a novější).
 
 Bez panelu fungují varování, druhá obrazovka, klávesy i povely.
 
@@ -43,7 +43,7 @@ Soubor `McFlightBuddy.exe` je tu jen pro aktualizaci starších verzí. Je stejn
 
 ## Soukromí
 
-Používá oficiální telemetrii hry, nečte její paměť. Data ze hry nikam neposílá. Zvuk z mikrofonu odchází jen v rádiu: když se k němu sám připojíš a držíš tlačítko pro mluvení. Jde šifrovaně na server z pozvánky, který ho přepošle ostatním na frekvenci, a program ho neukládá. Hlasové povely zůstávají jen na tvém PC. Pro domovskou obrazovku a blueprinty čte soubor `Game.log`, jen na tvém PC a jde to vypnout. Na internet se připojuje kvůli nové verzi, času hangáru a knihovně pro rádio (GitHub), po připojení rádia k jeho serveru a stahuje veřejná data: z UEX ceny, stanice a zboží (pro záložku Komodity a prvek overlaye Co je v cíli skoku), ze Star Citizen Wiki blueprinty, odměny kontraktů a vlastnosti lodí (pošle se jí jen druh kontraktu, blueprintu nebo lodi, nic o tobě).
+Používá oficiální telemetrii hry, nečte její paměť. Data ze hry nikam neposílá. Zvuk z mikrofonu odchází jen v rádiu: když se k němu sám připojíš a držíš tlačítko pro mluvení. Jde šifrovaně na server z pozvánky, který ho přepošle ostatním na frekvenci, a program ho neukládá. Server Mumble hlas cestou rozšifruje, takže jeho provozovatel by ho technicky mohl slyšet a vidí i tvou IP adresu. Hlasové povely zůstávají jen na tvém PC. Pro domovskou obrazovku a blueprinty čte soubor `Game.log`, jen na tvém PC a jde to vypnout. Na internet se připojuje kvůli nové verzi, času hangáru a knihovně pro rádio (GitHub), po připojení rádia k jeho serveru a stahuje veřejná data: z UEX ceny, stanice a zboží (pro záložku Komodity a prvek overlaye Co je v cíli skoku), ze Star Citizen Wiki blueprinty, odměny kontraktů a vlastnosti lodí (pošle se jí jen druh kontraktu, blueprintu nebo lodi, nic o tobě).
 
 ## Kontakt
 

@@ -171,17 +171,24 @@ namespace Mektos
         static bool Same(byte[] a, byte[] b) { for (int i = 0; i < 16; i++) if (a[i] != b[i]) return false; return true; }
     }
 
-    // ---------- Spojeni hrace se serverem ----------
-    class RadioLink
+    // ---------- Spojeni hrace: spolecny zaklad pro zkusebni server (RadioLink) a Mumble (MumbleLink) ----------
+    abstract class RadioConn
+    {
+        public volatile string Status = "Nepřipojeno"; public volatile int Rtt = -1; public volatile List<RadioUser> Users = new List<RadioUser>(); public event Action<byte[]> Voice; public volatile bool Gave; // Gave: dal to nezkousi, duvod je ve Status
+        public abstract bool Up { get; } public abstract bool Running { get; } public virtual int Bitrate { get { return 24000; } }
+        public abstract void Stop(); public abstract void Listen(uint mask); public abstract void Send(byte[] body);
+        protected void Raise(byte[] d) { var v = Voice; if (v != null) v(d); }
+    }
+
+    class RadioLink : RadioConn
     {
         Socket sock; Thread th; volatile bool run; Seal enc, dec; uint sid; volatile bool up; string host; int port; byte[] secret; EndPoint to; uint heard, pingAt; volatile uint listen; string name = "";
-        public volatile string Status = "Nepřipojeno"; public volatile int Rtt = -1; public volatile List<RadioUser> Users = new List<RadioUser>(); public event Action<byte[]> Voice;
-        public bool Up { get { return up; } } public bool Running { get { return run; } }
+        public override bool Up { get { return up; } } public override bool Running { get { return run; } }
         public void Start(string h, int p, byte[] key, string who, uint mask) { host = h; port = p; secret = key; name = who; listen = mask; run = true; Status = "Připojuju…"; th = new Thread(Loop) { IsBackground = true, Priority = ThreadPriority.AboveNormal }; th.Start(); }
-        public void Stop() { if (!run) return; if (up) { Send(new[] { Radio.Bye }); Send(new[] { Radio.Bye }); } run = false; th.Join(1500); up = false; Status = "Nepřipojeno"; Rtt = -1; Users = new List<RadioUser>(); }
-        public void Listen(uint mask) { listen = mask; Tell(); }
+        public override void Stop() { if (!run) return; if (up) { Send(new[] { Radio.Bye }); Send(new[] { Radio.Bye }); } run = false; th.Join(1500); up = false; Status = "Nepřipojeno"; Rtt = -1; Users = new List<RadioUser>(); }
+        public override void Listen(uint mask) { listen = mask; Tell(); }
         void Tell() { if (!up) return; var n = Encoding.UTF8.GetBytes(name); var d = new byte[5 + n.Length]; d[0] = Radio.Join; BitConverter.GetBytes(listen).CopyTo(d, 1); n.CopyTo(d, 5); Send(d); }
-        public void Send(byte[] body) { var e = enc; var s = sock; if (e == null || s == null) return; try { s.SendTo(e.Pack(sid, body), to); } catch (SocketException) { } catch (ObjectDisposedException) { } }
+        public override void Send(byte[] body) { var e = enc; var s = sock; if (e == null || s == null) return; try { s.SendTo(e.Pack(sid, body), to); } catch (SocketException) { } catch (ObjectDisposedException) { } }
         void Loop()
         {
             while (run)
@@ -220,7 +227,7 @@ namespace Mektos
                 if (now - heard > 6000) { Status = "Spojení vypadlo, zkouším znovu"; return; }
                 int n = Take(b); if (n < 26 || b[0] != Radio.Data || BitConverter.ToUInt32(b, 1) != sid) continue; var d = dec.Open(b, n); if (d == null || d.Length == 0) continue; heard = Radio.Now;
                 if (d[0] == Radio.Pong && d.Length == 5) { int r = (int)(Radio.Now - BitConverter.ToUInt32(d, 1)); Rtt = Rtt < 0 ? r : (Rtt * 3 + r + 2) / 4; }
-                else if (d[0] == Radio.Voice && d.Length >= 7) { var v = Voice; if (v != null) v(d); }
+                else if (d[0] == Radio.Voice && d.Length >= 7) Raise(d);
                 else if (d[0] == Radio.State) { var l = new List<RadioUser>(); using (var r = new BinaryReader(new MemoryStream(d))) { r.ReadByte(); int c = r.ReadByte(); for (int i = 0; i < c; i++) l.Add(new RadioUser { Id = r.ReadByte(), Listen = r.ReadUInt32(), Name = r.ReadString() }); } Users = l; }
             }
         }
@@ -317,8 +324,8 @@ namespace Mektos
     class RadioEngine : IDisposable
     {
         class Tx { public bool On; public byte Id; public int Seq, Tail; }
-        public readonly FreqSet[] Set = new FreqSet[Radio.Freqs.Length]; public readonly RadioLink Link = new RadioLink(); public readonly RadioMixer Mixer; readonly Tx[] tx; Opus.Encoder enc; readonly MicClean clean = new MicClean(); public readonly VoiceFx Fx = new VoiceFx(); double[] work = new double[0]; public volatile int Clean = 2; public volatile bool Echo; public volatile int Gain = 100, Level, Frames; public Func<string, bool> Pressed = Talk.Down; readonly object gate = new object();
-        public RadioEngine() { for (int i = 0; i < Set.Length; i++) Set[i] = new FreqSet(); Mixer = new RadioMixer(Set); tx = new Tx[Set.Length]; byte seed = Radio.NewSecret()[0]; for (int i = 0; i < tx.Length; i++) tx[i] = new Tx { Id = seed }; Link.Voice += Mixer.Feed; }
+        public readonly FreqSet[] Set = new FreqSet[Radio.Freqs.Length]; public readonly RadioLink Own = new RadioLink(); public readonly MumbleLink Mum = new MumbleLink(); public volatile RadioConn Link; public readonly RadioMixer Mixer; readonly Tx[] tx; Opus.Encoder enc; readonly MicClean clean = new MicClean(); public readonly VoiceFx Fx = new VoiceFx(); double[] work = new double[0]; public volatile int Clean = 2; public volatile bool Echo; public volatile int Gain = 100, Level, Frames; public Func<string, bool> Pressed = Talk.Down; readonly object gate = new object();
+        public RadioEngine() { for (int i = 0; i < Set.Length; i++) Set[i] = new FreqSet(); Mixer = new RadioMixer(Set); tx = new Tx[Set.Length]; byte seed = Radio.NewSecret()[0]; for (int i = 0; i < tx.Length; i++) tx[i] = new Tx { Id = seed }; Link = Own; Own.Voice += Mixer.Feed; Mum.Voice += Mixer.Feed; }
         public bool Sending(int f) { return tx[f].On; }
         public uint Mask { get { uint m = 0; for (int i = 0; i < Set.Length; i++) if (Set[i].Listen) m |= 1u << i; return m; } }
         // jeden ramec z mikrofonu; kdyz se nic nedrzi, nikam neodchazi
@@ -335,8 +342,8 @@ namespace Mektos
                     var t = tx[i]; bool down = Link.Up && (Set[i].Hold || Set[i].Bind != "" && Pressed(Set[i].Bind)); if (down) { t.Tail = 5; if (!t.On) { t.On = true; t.Id++; t.Seq = 0; Mixer.LocalClick(true, i); } }
                     else if (t.On && (--t.Tail <= 0 || !Link.Up)) { t.On = false; Out(i, 1, null); Mixer.LocalClick(false, i); } any |= t.On; // po pusteni jeste 80 ms, at se neusekne konec slova
                 }
-                if (!any) return; if (!was || enc == null) { if (enc != null) enc.Dispose(); enc = new Opus.Encoder(24000); }
-                var o = enc.Encode(pcm); for (int i = 0; i < tx.Length; i++) if (tx[i].On) { if (tx[i].Seq > 60000) { Out(i, 1, null); tx[i].Id++; tx[i].Seq = 0; } Out(i, 0, o); }
+                if (!any) return; if (!was || enc == null) { if (enc != null) enc.Dispose(); enc = new Opus.Encoder(Link.Bitrate); }
+                var o = enc.Encode(pcm); for (int i = 0; i < tx.Length; i++) if (tx[i].On) { if (tx[i].Seq > 30000) { Out(i, 1, null); tx[i].Id++; tx[i].Seq = 0; } Out(i, 0, o); }
             }
         }
         void Out(int f, int flags, byte[] o)

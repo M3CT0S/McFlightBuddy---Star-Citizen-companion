@@ -164,11 +164,21 @@ Hlasové rádio s frekvencemi (Velení a Letka). Každá má vlastní tlačítko
 můžeš jich poslouchat víc najednou.
   1. Otevři kartu Rádio. Poprvé klikni na Stáhnout opus.dll, bez ní rádio nejde (0,4 MB).
      Program ověří, že je to přesně ona. Bez kliknutí se nic nestáhne.
-  2. Vlož pozvánku, napiš jméno a dej Připojit.
+  2. Vlož pozvánku (začíná mumble:// nebo mektos-radio://), napiš jméno a dej Připojit.
   3. Vyber mikrofon a sluchátka a u každé frekvence tlačítko, které ve hře nic nedělá.
      Držíš ho = mluvíš.
 Mikrofon a sluchátka má rádio otevřené jen po dobu připojení a zvuk odchází jen při drženém
-tlačítku. Hlas jde šifrovaně a nikam se neukládá. Pozvánku dávej jen tomu, s kým mluvíš.
+tlačítku. Hlas jde po síti šifrovaně a MEKTOS ho nikam neukládá. Pozvánku dávej jen tomu, s kým
+mluvíš.
+Mumble: rádio se připojí na běžný server Mumble 1.4 nebo novější. Frekvence jsou kanály se
+     stejným názvem, Velení a Letka. Nemusíš v nich stát, rádio je poslouchá samo.
+     Pozvánka: mumble://:heslo@adresa:port
+     Server hlas cestou rozšifruje, takže jeho provozovatel by ho technicky mohl slyšet a vidí
+     i tvou IP adresu. Ostatní hráči ji nevidí, správci serveru ano.
+     Správce: připoj se se jménem SuperUser a správcovským heslem v pozvánce. Když kanály chybí,
+     klikni na Založit kanály. Kdo smí na frekvenci mluvit a poslouchat, nastavíš právy kanálu
+     (Whisper a Listen) v programu Mumble.
+     Certifikát serveru si rádio zapamatuje. Když se změní, nepřipojí se a zeptá se tě.
 Ruchy: silné potlačení odstraní větrák i klávesnici. Když usekává tichou řeč, dej jemné.
      Používáš NVIDIA Broadcast nebo Voicemeeter? Vyber jejich mikrofon a dej Nepotlačovat.
 Pípnutí zazní na začátku a na konci vysílání, typ i hlasitost změníš.
@@ -305,6 +315,7 @@ Výchozí klávesy hry (verze 4.10): github.com/hamlet2k/sc-mapper, Copyright (c
 hamlet2k, licence MIT.
 Číslice na druhé obrazovce: Share Tech Mono, Carrois Type Design, licence SIL OFL 1.1.
 Hlasy Emma, George a Heart: Kokoro-82M (hexgrad), licence Apache 2.0.
+Připojení k serverům Mumble: podle projektu Mumble, The Mumble Developers, licence BSD.
 Hlas v rádiu: Opus 1.3.1 a potlačení ruchů podle RNNoise 0.1.1, Xiph.Org a další, licence BSD.
 
 Cyklus hangáru: exec.xyxyll.com, Copyright (c) 2026 Xyxyll, licence MIT.

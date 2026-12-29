@@ -13,7 +13,7 @@ namespace Mektos
 {
     class RadioSettings
     {
-        public string Name = "Pilot", Mic = "", Out = "", Public = ""; public int Gain = 100, Clean = 2, Beep = 1, BeepVol = 40, Voice = 1; public int[] Own = VoiceFx.Values(1, null); public bool Fx = true, Echo; public byte[] Secret; public string Invite = ""; public readonly string[] F = new string[Radio.Freqs.Length];
+        public string Name = "Pilot", Mic = "", Out = "", Public = ""; public int Gain = 100, Clean = 2, Beep = 1, BeepVol = 40, Voice = 1; public int[] Own = VoiceFx.Values(1, null); public bool Fx = true, Echo; public byte[] Secret; public string Invite = "", Cert = ""; public readonly string[] F = new string[Radio.Freqs.Length];
         static string PathName { get { return Path.Combine(Program.DataDir, "radio.ini"); } }
         static string Hide(string s) { return Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(s), null, DataProtectionScope.CurrentUser)); }
         static string Show(string s) { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(s), null, DataProtectionScope.CurrentUser)); }
@@ -28,7 +28,7 @@ namespace Mektos
                     try
                     {
                         if (k == "name") o.Name = v; else if (k == "mic") o.Mic = v; else if (k == "out") o.Out = v; else if (k == "public") o.Public = v; else if (k == "gain" && int.TryParse(v, out n)) o.Gain = Math.Max(0, Math.Min(200, n)); else if (k == "clean" && int.TryParse(v, out n)) o.Clean = Math.Max(0, Math.Min(2, n)); else if (k == "beep" && int.TryParse(v, out n)) o.Beep = Math.Max(0, Math.Min(3, n)); else if (k == "beepvol" && int.TryParse(v, out n)) o.BeepVol = Math.Max(0, Math.Min(100, n)); else if (k == "voice" && int.TryParse(v, out n)) o.Voice = Math.Max(0, Math.Min(VoiceFx.Presets.Length - 1, n)); else if (k == "own") { var a = v.Split(','); for (int i = 0; i < o.Own.Length && i < a.Length; i++) if (int.TryParse(a[i], out n)) o.Own[i] = VoiceFx.IsDb(i) ? Math.Max(-12, Math.Min(12, n)) : Math.Max(0, Math.Min(100, n)); } else if (k == "fx") o.Fx = v == "1"; else if (k == "echo") o.Echo = v == "1";
-                        else if (k == "server") o.Secret = Radio.Decode(Show(v)); else if (k == "invite") o.Invite = Show(v); else if (k.Length == 2 && k[0] == 'f' && k[1] - '0' < o.F.Length && k[1] >= '0') o.F[k[1] - '0'] = v;
+                        else if (k == "server") o.Secret = Radio.Decode(Show(v)); else if (k == "invite") o.Invite = Show(v); else if (k == "cert") o.Cert = Show(v); else if (k.Length == 2 && k[0] == 'f' && k[1] - '0' < o.F.Length && k[1] >= '0') o.F[k[1] - '0'] = v;
                     }
                     catch (CryptographicException) { } catch (FormatException) { }
                 }
@@ -40,7 +40,7 @@ namespace Mektos
         {
             try
             {
-                var s = new StringBuilder(); s.AppendLine("name=" + Name).AppendLine("mic=" + Mic).AppendLine("out=" + Out).AppendLine("public=" + Public).AppendLine("gain=" + Gain).AppendLine("clean=" + Clean).AppendLine("beep=" + Beep).AppendLine("beepvol=" + BeepVol).AppendLine("voice=" + Voice).AppendLine("own=" + string.Join(",", Array.ConvertAll(Own, delegate(int q) { return q.ToString(); }))).AppendLine("fx=" + (Fx ? 1 : 0)).AppendLine("echo=" + (Echo ? 1 : 0)).AppendLine("server=" + Hide(Radio.Code(Secret))); if (Invite != "") s.AppendLine("invite=" + Hide(Invite));
+                var s = new StringBuilder(); s.AppendLine("name=" + Name).AppendLine("mic=" + Mic).AppendLine("out=" + Out).AppendLine("public=" + Public).AppendLine("gain=" + Gain).AppendLine("clean=" + Clean).AppendLine("beep=" + Beep).AppendLine("beepvol=" + BeepVol).AppendLine("voice=" + Voice).AppendLine("own=" + string.Join(",", Array.ConvertAll(Own, delegate(int q) { return q.ToString(); }))).AppendLine("fx=" + (Fx ? 1 : 0)).AppendLine("echo=" + (Echo ? 1 : 0)).AppendLine("server=" + Hide(Radio.Code(Secret))); if (Invite != "") s.AppendLine("invite=" + Hide(Invite)); if (Cert != "") s.AppendLine("cert=" + Hide(Cert));
                 for (int i = 0; i < F.Length; i++) if (F[i] != null) s.AppendLine("f" + i + "=" + F[i]); Directory.CreateDirectory(Program.DataDir); File.WriteAllText(PathName, s.ToString());
             }
             catch (IOException ex) { Program.Trace("radio nastaveni: " + ex.Message); }
@@ -84,7 +84,7 @@ namespace Mektos
         class Meter : Control { public int V; public Meter() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); } protected override void OnPaint(PaintEventArgs e) { e.Graphics.Clear(Theme.Field); using (var b = new SolidBrush(V > 85 ? Theme.Bad : V > 60 ? Theme.Warn : Theme.Good)) e.Graphics.FillRectangle(b, 0, 0, Width * Math.Min(100, V) / 100, Height); } }
         class Row { public Lamp L; public Label Who; public Button Key; }
         RadioSettings cfg; RadioEngine eng; RadioServer server; WaveIo mic, spk; readonly Row[] rows = new Row[Radio.Freqs.Length]; readonly System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer { Interval = 60 };
-        readonly TextBox tbInv = new TextBox(), tbName = new TextBox(), tbPub = new TextBox(); readonly Button btGo = new Button(), btSrv = new Button(), btMe = new Button(), btCopy = new Button(), btNew = new Button(); readonly Label lbStat = new Label(), lbNet = new Label(), lbUsers = new Label(), lbSrv = new Label(), lbSnd = new Label(); readonly Meter meter = new Meter(); readonly CheckBox cbEcho = new CheckBox();
+        readonly TextBox tbInv = new TextBox(), tbName = new TextBox(), tbPub = new TextBox(); readonly Button btGo = new Button(), btSrv = new Button(), btMe = new Button(), btCopy = new Button(), btNew = new Button(), btMake = new Button(); readonly Label lbStat = new Label(), lbNet = new Label(), lbUsers = new Label(), lbSrv = new Label(), lbSnd = new Label(); readonly Meter meter = new Meter(); readonly CheckBox cbEcho = new CheckBox();
         const int W = 720; readonly System.Windows.Forms.Panel body = new System.Windows.Forms.Panel { Dock = DockStyle.Fill, AutoScroll = true, Visible = false }, need = new System.Windows.Forms.Panel { Dock = DockStyle.Fill, Visible = false }; readonly Label lbNeed = new Label(); readonly Button btNeed = new Button(); readonly Func<string> talkKey; bool mute, wasUp;
         // talkKey = tlacitko pro hlasove povely, na radiu by delalo dve veci najednou
         public RadioPage(Func<string> talk)
@@ -120,8 +120,8 @@ namespace Mektos
             cfg = RadioSettings.Load(); eng = new RadioEngine(); body.SuspendLayout();
             int y = 10; System.Windows.Forms.Panel p;
             // spojeni
-            p = Box("1. Připojení", ref y, 100); Lab(p, "Pozvánka:", 12, 31, 64); tbInv.Text = cfg.Invite; tbInv.UseSystemPasswordChar = true; tbInv.SetBounds(78, 28, 330, 24); Lab(p, "Jméno:", 418, 31, 46); tbName.Text = cfg.Name; tbName.MaxLength = 24; tbName.SetBounds(466, 28, 110, 24); btGo.Text = "Připojit"; btGo.SetBounds(586, 26, 98, 28); lbStat.SetBounds(12, 62, 330, 34); lbUsers.SetBounds(348, 62, 338, 34); p.Controls.AddRange(new Control[] { tbInv, tbName, btGo, lbStat, lbUsers });
-            btGo.Click += delegate { if (eng.Link.Running) { HangUp(); return; } string h; int port; byte[] k; if (!Radio.Parse(tbInv.Text, out h, out port, out k)) { MessageBox.Show(this, "Tohle není celá pozvánka. Začíná mektos-radio:// a končí kódem.", Program.Title); return; } cfg.Invite = tbInv.Text.Trim(); cbEcho.Checked = false; Connect(h, port, k); };
+            p = Box("1. Připojení", ref y, 100); Lab(p, "Pozvánka:", 12, 31, 64); tbInv.Text = cfg.Invite; tbInv.UseSystemPasswordChar = true; tbInv.SetBounds(78, 28, 330, 24); Lab(p, "Jméno:", 418, 31, 46); tbName.Text = cfg.Name; tbName.MaxLength = 24; tbName.SetBounds(466, 28, 110, 24); btGo.Text = "Připojit"; btGo.SetBounds(586, 26, 98, 28); lbStat.SetBounds(12, 62, 330, 34); lbUsers.SetBounds(348, 62, 232, 34); btMake.Text = "Založit kanály"; btMake.SetBounds(586, 62, 98, 28); btMake.Visible = false; btMake.Click += delegate { eng.Mum.Make(); }; p.Controls.AddRange(new Control[] { tbInv, tbName, btGo, lbStat, lbUsers, btMake });
+            btGo.Click += delegate { if (eng.Link.Running) { HangUp(); return; } string h, pw, cert; int port; byte[] k; if (Mumble.Parse(tbInv.Text, out h, out port, out pw, out cert)) { ToMumble(h, port, pw, cert); return; } if (!Radio.Parse(tbInv.Text, out h, out port, out k)) { MessageBox.Show(this, "Tohle není celá pozvánka. Začíná mumble:// nebo mektos-radio://.", Program.Title); return; } cfg.Invite = tbInv.Text.Trim(); cbEcho.Checked = false; Connect(h, port, k); };
             // frekvence
             p = Box("2. Frekvence", ref y, 34 + rows.Length * 40); for (int i = 0; i < rows.Length; i++) Freq(p, i, 28 + i * 40);
             // zvuk
@@ -197,16 +197,26 @@ namespace Mektos
         }
         DateTime copied = DateTime.MinValue; bool alone; // zkouska sam se sebou skonci, jakmile se pripoji nekdo dalsi
         // mikrofon i sluchatka jsou otevrene jen po dobu spojeni
-        void HangUp() { eng.Link.Stop(); alone = wasUp = false; Quiet(); }
+        void HangUp() { eng.Link.Stop(); eng.Link.Gave = false; alone = wasUp = false; Quiet(); }
         void Quiet() { if (mic != null) mic.Dispose(); if (spk != null) spk.Dispose(); mic = spk = null; }
-        void Connect(string h, int port, byte[] k) { if (eng.Link.Running) eng.Link.Stop(); wasUp = false; eng.Mixer.Clear(); cfg.Name = tbName.Text.Trim() == "" ? "Pilot" : tbName.Text.Trim(); cfg.Save(); if (mic == null || spk == null) Audio(mic == null, spk == null); eng.Link.Start(h, port, k, cfg.Name, eng.Mask); }
+        void Ready(RadioConn to) { if (eng.Link.Running) eng.Link.Stop(); eng.Link = to; wasUp = false; eng.Mixer.Clear(); cfg.Name = tbName.Text.Trim() == "" ? "Pilot" : tbName.Text.Trim(); cfg.Save(); if (mic == null || spk == null) Audio(mic == null, spk == null); }
+        void Connect(string h, int port, byte[] k) { Ready(eng.Own); eng.Own.Start(h, port, k, cfg.Name, eng.Mask); }
+        // certifikat serveru: bud ho rika pozvanka, nebo se zapamatuje pri prvnim pripojeni; kdyz se zmeni, rozhodne hrac
+        string at = "";
+        void ToMumble(string h, int port, string pw, string cert)
+        {
+            at = h + ":" + port + "|"; string pin = cert != "" ? cert : cfg.Cert.StartsWith(at) ? cfg.Cert.Substring(at.Length) : "";
+            if (cert == "" && eng.Mum.NewCert && MessageBox.Show(this, "Server má jiný certifikát než minule. Může ho mít obnovený, nebo se za něj někdo vydává. Potvrď jen když ti správce řekl, že ho měnil.\n\nVěřit novému certifikátu?", Program.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes) pin = "";
+            cfg.Invite = tbInv.Text.Trim(); cbEcho.Checked = false; Ready(eng.Mum); eng.Mum.Start(h, port, cfg.Name, pw, pin, eng.Mask);
+        }
         void Audio(bool m, bool s)
         {
             if (mute) return; if (m) { if (mic != null) mic.Dispose(); mic = new WaveIo(true, cfg.Mic, eng.Mic); } if (s) { if (spk != null) spk.Dispose(); spk = new WaveIo(false, cfg.Out, eng.Mixer.Pull); }
         }
         void Look()
         {
-            var l = eng.Link; if (l.Up) wasUp = true; Set(btGo, l.Running ? "Odpojit" : "Připojit"); Set(lbStat, l.Status); lbStat.ForeColor = l.Up ? Theme.Good : l.Running ? Theme.Warn : Theme.Dim; var us = l.Users; if (alone && us.Count > 1) { alone = false; cbEcho.Checked = false; } string names = ""; foreach (var u in us) names += (names == "" ? "" : ", ") + u.Name; Set(lbUsers, names == "" ? "" : "Na rádiu: " + names);
+            var l = eng.Link; if (l.Gave) { string why = l.Status; HangUp(); l.Status = why; } if (l.Up) wasUp = true; bool mk = l == eng.Mum && eng.Mum.CanMake; if (btMake.Visible != mk) btMake.Visible = mk;
+            if (l == eng.Mum && l.Up && eng.Mum.Seen != "" && cfg.Cert != at + eng.Mum.Seen) { cfg.Cert = at + eng.Mum.Seen; cfg.Save(); } Set(btGo, l.Running ? "Odpojit" : "Připojit"); Set(lbStat, l.Status); lbStat.ForeColor = l.Up ? Theme.Good : l.Running ? Theme.Warn : Theme.Dim; var us = l.Users; if (alone && us.Count > 1) { alone = false; cbEcho.Checked = false; } string names = ""; foreach (var u in us) names += (names == "" ? "" : ", ") + u.Name; Set(lbUsers, names == "" ? "" : "Na rádiu: " + names);
             for (int i = 0; i < rows.Length; i++)
             {
                 bool tx = eng.Sending(i); string who = Who(i);
@@ -222,7 +232,7 @@ namespace Mektos
     }
 
     // ---------- Vlastni kontrola: server a tri hraci v jednom procesu, misto mikrofonu tony ----------
-    static class RadioTest
+    static partial class RadioTest
     {
         static int bad; static void Eq(string n, string a, string b) { bool ok = a == b; if (!ok) bad++; Console.WriteLine((ok ? "OK   " : "FAIL ") + "radio: " + n + (ok ? "" : ": cekano [" + a + "] dostal [" + b + "]")); }
         class Bot { public RadioEngine E = new RadioEngine(); public double Hz, Ph; public List<short> Heard = new List<short>(); short[] m = new short[Radio.Frame], s = new short[Radio.Frame * 2];
@@ -235,13 +245,13 @@ namespace Mektos
         static string Big(int v) { return v > 3000 ? "slysi" : v < 150 ? "ticho" : "neco " + v; }
         public static int Run()
         {
-            if (!OpusLib.Ready()) { Console.WriteLine("PRESKOCENO radio: vedle programu ani v nastaveni neni opus.dll"); return 0; } Library();
+            if (!OpusLib.Ready()) { Console.WriteLine("PRESKOCENO radio: vedle programu ani v nastaveni neni opus.dll"); return 0; } Library(); MumbleUnits();
             var key = Radio.NewSecret(); string h; int port; byte[] k2; bool ok = Radio.Parse(" " + Radio.Invite("neco.playit.gg", 12345, key) + "\r\n", out h, out port, out k2); Eq("pozvanka", "True neco.playit.gg 12345 True", ok + " " + h + " " + port + " " + (Radio.Code(k2) == Radio.Code(key))); Eq("pozvanka neuplna", "False False False", Radio.Parse("mektos-radio://a:1/ABC", out h, out port, out k2) + " " + Radio.Parse("ahoj", out h, out port, out k2) + " " + Radio.Parse("a:99999/" + Radio.Code(key), out h, out port, out k2));
             var cn = Radio.NewSecret(); var sn = Radio.NewSecret(); var a1 = new Seal(key, "c2s", cn, sn); var a2 = new Seal(key, "c2s", cn, sn); var msg = Encoding.UTF8.GetBytes("zkouska radia, ktera je delsi nez jeden blok"); var p1 = a1.Pack(7, msg); var p2 = a1.Pack(7, msg); Eq("sifra: stejna zprava vypada pokazde jinak", "True", (Convert.ToBase64String(p1, 13, 16) != Convert.ToBase64String(p2, 13, 16) && Encoding.UTF8.GetString(p1).IndexOf("radia") < 0).ToString());
             var o2 = a2.Open(p2, p2.Length); var o1 = a2.Open(p1, p1.Length); Eq("sifra: prehozene poradi", "True True", (Encoding.UTF8.GetString(o2) == Encoding.UTF8.GetString(msg)) + " " + (o1 != null)); Eq("sifra: zopakovany paket", "True", (a2.Open(p1, p1.Length) == null).ToString()); var p3 = a1.Pack(7, msg); p3[20] ^= 1; Eq("sifra: zmeneny paket", "True", (a2.Open(p3, p3.Length) == null).ToString()); Eq("sifra: opacny smer", "True", (new Seal(key, "s2c", cn, sn).Open(p2, p2.Length) == null).ToString());
             var sv = new RadioServer(); Eq("server", "True", sv.Start(IPAddress.Loopback, 5099, key).ToString()); if (Environment.OSVersion.Platform == PlatformID.Win32NT) Eq("server: obsazeny port", "Port 5099 už používá jiný program.", Second(key));
             var A = new Bot(500); var B = new Bot(900); var C = new Bot(1300); var X = new Bot(700); C.E.Set[0].Listen = false; B.E.Set[0].Ear = 1; B.E.Set[1].Ear = 2; Bot[] abc = { A, B, C };
-            A.E.Link.Start("127.0.0.1", 5099, key, "Alfa", A.E.Mask); B.E.Link.Start("127.0.0.1", 5099, key, "Bravo", B.E.Mask); C.E.Link.Start("127.0.0.1", 5099, key, "Žluťoučký\nkůň", C.E.Mask); X.E.Link.Start("127.0.0.1", 5099, Radio.NewSecret(), "Cizi", 3);
+            A.E.Own.Start("127.0.0.1", 5099, key, "Alfa", A.E.Mask); B.E.Own.Start("127.0.0.1", 5099, key, "Bravo", B.E.Mask); C.E.Own.Start("127.0.0.1", 5099, key, "Žluťoučký\nkůň", C.E.Mask); X.E.Own.Start("127.0.0.1", 5099, Radio.NewSecret(), "Cizi", 3);
             Wait(delegate { return A.E.Link.Users.Count == 3 && A.E.Link.Rtt >= 0; }, 4000); var nl = new List<string>(); foreach (var u in A.E.Link.Users) nl.Add(u.Name); nl.Sort(StringComparer.Ordinal); Eq("seznam lidi", "Alfa, Bravo, Žluťoučkýkůň", string.Join(", ", nl.ToArray()));
             Go(20, abc); foreach (var b in abc) b.Heard.Clear(); Go(25, abc); Eq("nikdo nemluvi", "0 ticho", B.Tone(500, 0) + " " + Big(C.Tone(500, 0)));
             A.E.Set[0].Hold = true; Go(20, abc); foreach (var b in abc) b.Heard.Clear(); Go(50, abc); string who = B.E.Mixer.Talking(0).Count + "/" + B.E.Mixer.Talking(1).Count; Eq("velení: B vlevo, vpravo, C neposloucha, A sam sebe ne", "slysi ticho ticho ticho 1/0", Big(B.Tone(500, 0)) + " " + Big(B.Tone(500, 1)) + " " + Big(C.Tone(500, 0)) + " " + Big(A.Tone(500, 0)) + " " + who);
