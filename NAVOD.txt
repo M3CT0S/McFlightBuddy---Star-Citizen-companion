@@ -159,6 +159,26 @@ Vlastní zvuk přidáš tlačítkem, nebo ho dej do složky alarmy vedle program
 hlasitost se srovná sama. Letící raketa hraje dokola, u ostatních zazní nejvýš 2,5 s.
 Tady jsou i Hlasové povely.
 
+RÁDIO
+Hlasové rádio s frekvencemi (Velení a Letka). Každá má vlastní tlačítko, hlasitost i ucho a
+můžeš jich poslouchat víc najednou.
+  1. Otevři kartu Rádio. Poprvé klikni na Stáhnout opus.dll, bez ní rádio nejde (0,4 MB).
+     Program ověří, že je to přesně ona. Bez kliknutí se nic nestáhne.
+  2. Vlož pozvánku, napiš jméno a dej Připojit.
+  3. Vyber mikrofon a sluchátka a u každé frekvence tlačítko, které ve hře nic nedělá.
+     Držíš ho = mluvíš.
+Mikrofon a sluchátka má rádio otevřené jen po dobu připojení a zvuk odchází jen při drženém
+tlačítku. Hlas jde šifrovaně a nikam se neukládá. Pozvánku dávej jen tomu, s kým mluvíš.
+Ruchy: silné potlačení odstraní větrák i klávesnici. Když usekává tichou řeč, dej jemné.
+     Používáš NVIDIA Broadcast nebo Voicemeeter? Vyber jejich mikrofon a dej Nepotlačovat.
+Pípnutí zazní na začátku a na konci vysílání, typ i hlasitost změníš.
+Můj hlas: jak tě slyší ostatní. Vyber předvolbu, nebo pohni posuvníkem a vznikne Vlastní.
+Server u tebe je jen na zkoušku. Zapni ho, dej Připojit se k němu a u frekvence drž Mluvit,
+uslyšíš sám sebe. Aby se připojil i někdo jiný, potřebuješ účet na playit.gg a v něm tunel UDP
+na 127.0.0.1, port 5010. Jeho adresu vlož dolů a klikni na Zkopírovat pozvánku.
+Kdo mluví, vidíš i přes hru (oranžová = vysíláš, zelená = slyšíš) a na druhé obrazovce, tam si
+přidej prvek Rádio.
+
 FUNKCE A OVERLAY
 V Nastavení: co se ukazuje přes hru, čtení logu, deník a další funkce programu.
 
@@ -194,6 +214,7 @@ a výchozí stav. Šipky posouvají o 1 px, se Shiftem o 10. Esc nebo Hotovo ulo
   Přijaté kontrakty  všechny, které právě máš, s posledním úkolem
   Lov blueprintů     co lovíš a jaký materiál ti chybí
   Poslední smrt      kde to bylo, 20 minut po smrti
+  Rádio: kdo mluví   frekvence a jména, ukáže se jen když někdo vysílá
   Kontrolky          stejné barvy a blikání jako na Switch Panelu, pro ty, co ho nemají
 Kontrakty, lov a kontrolky jsou na začátku vypnuté.
 
@@ -284,6 +305,7 @@ Výchozí klávesy hry (verze 4.10): github.com/hamlet2k/sc-mapper, Copyright (c
 hamlet2k, licence MIT.
 Číslice na druhé obrazovce: Share Tech Mono, Carrois Type Design, licence SIL OFL 1.1.
 Hlasy Emma, George a Heart: Kokoro-82M (hexgrad), licence Apache 2.0.
+Hlas v rádiu: Opus 1.3.1 a potlačení ruchů podle RNNoise 0.1.1, Xiph.Org a další, licence BSD.
 
 Cyklus hangáru: exec.xyxyll.com, Copyright (c) 2026 Xyxyll, licence MIT.
 Ceny komodit: UEX, uexcorp.space. Blueprinty: Star Citizen Wiki, star-citizen.wiki.

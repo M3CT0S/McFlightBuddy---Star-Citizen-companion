@@ -644,6 +644,7 @@ button,.bt button,.pips button,#mfd button{border-radius:2px;background:#1a2130;
 <section id='s-kon'><h2>Přijaté kontrakty</h2><ul id='kl' class='kl'></ul></section>
 <section id='s-lov'><h2>Lov blueprintů</h2><ul id='ll' class='kl'></ul></section>
 <section id='s-tip'><h2>Tipy k lodi</h2><div id='tr'></div><div id='ty' class='hl'></div><ul id='tl' class='tl'></ul></section>
+<section id='s-rad'><h2>Rádio</h2><ul id='rl' class='kl'></ul></section>
 <section id='s-led'><h2>Kontrolky</h2><div class='le'><i id='e2'>L</i><i id='e1'>N</i><i id='e4'>R</i></div></section>
 <section id='s-pre'><h2>Přepínače letu</h2><div class='bt' id='n8'></div></section>
 <section id='s-mfd'><h2>MFD ve hře</h2><div class='bt' id='n9'></div></section>
@@ -750,6 +751,7 @@ var gh=$('n4'),gk=[u?1:0,d.h2,d.qf,x.hcap,x.qcap].join();if(gh.k!=gk){gh.k=gk;gh
 T('cn',x.dname||'Bez cíle');dl('cs',x.dlines);T('gi',x.giver||'');T('en',x.ends||'');dl('cd',d.contract?x.clines:[]);
 list('kl',x.deals||[],function(l,y){l.appendChild(el('b',y[0]));if(y[1])l.appendChild(el('span',y[1]));if(y[2])l.appendChild(el('small',y[2],y[2][0]=='★'?'w':''))});if(!(x.deals||[]).length)T('kl','Žádný přijatý kontrakt.');
 list('ll',x.hunt||[],function(l,y){l.appendChild(el('b','★ '+y[0],'w'));l.appendChild(el('small',y[1]))});if(!(x.hunt||[]).length)T('ll','Zatím nic nelovíš. Vyber si v MEKTOSu v kartě Blueprinty.');
+list('rl',x.radio||[],function(l,y){l.appendChild(el('b',y[0]+': '+y[1],y[2]=='rx'?'':'w'))});if(!(x.radio||[]).length)T('rl','Na rádiu je ticho.');
 T('tr',x.ride||(u?'Pro tuhle loď data nemám.':'Nasedni do lodi.'));T('ty',x.style||'');list('tl',x.tips||[],function(l,y){l.textContent=y});
 list('hu',x.hurt||[],function(l,y){l.appendChild(el('b',y[0]+' '+y[1]+' '));l.appendChild(document.createTextNode(y[2]))});T('dd',(x.death||[]).length?'Poslední smrt: '+x.death[0]+', '+x.death[1]:'');
 [2,1,4].forEach(function(b){var g=x.leds&b,r=x.leds&b*8;$('e'+b).className=g&&r?'o':g?'g':r?'c':''});T('n1',u?n(d.speed)+' m/s':'–');T('n2',!u||d.radar==null?'–':n(d.radar)+' m');bars('n3',u?[['Štíty',d.shield],['Trup',d.hull]]:[]);T('n5',d.dest||(d.q==4?'Letíš':'Bez cíle'));T('n6',d.q==4&&d.eta!=null?tm(d.eta)+'  '+dist(d.dist):'');bars('n7',u?[['Nabití',d.spool,1],['Zaměření',d.calib,1]]:[]);
@@ -865,7 +867,7 @@ tick();setInterval(tick,500);</script></body></html>";
             "#", "Okolí a úkoly", "armin", "Zóna příměří", "crime", "CrimeStat", "objective", "Splněný úkol", "refinery", "Hotová rafinerie a další časovače",
             "#", "Ostatní", "cockpit", "Zvuky kokpitu při cvaknutí páčkou", "diary", "Lodní deník do souboru denik.csv",
             "#", "Druhá obrazovka", "webpips", "Ovládání energie (pipy) z tabletu",
-            "#", "Overlay přes hru", "qtime", "Kvantový skok", "board", "Časovače", "boardex", "V Pyru i odpočet hangáru", "hudalt", "Výška a klesání", "hudair", "Dusíš se bez helmy", "hudinj", "Zranění a postihy", "huddest", "Co je v cíli skoku", "hudship", "Tipy k lodi (minuta po nasednutí)", "hudcon", "Sledovaný kontrakt", "huddeals", "Přijaté kontrakty", "hudhunt", "Lov blueprintů", "huddeath", "Místo poslední smrti (20 minut)", "hudled", "Kontrolky jako na panelu",
+            "#", "Overlay přes hru", "qtime", "Kvantový skok", "board", "Časovače", "boardex", "V Pyru i odpočet hangáru", "hudalt", "Výška a klesání", "hudair", "Dusíš se bez helmy", "hudinj", "Zranění a postihy", "huddest", "Co je v cíli skoku", "hudship", "Tipy k lodi (minuta po nasednutí)", "hudcon", "Sledovaný kontrakt", "huddeals", "Přijaté kontrakty", "hudhunt", "Lov blueprintů", "huddeath", "Místo poslední smrti (20 minut)", "hudradio", "Rádio: kdo mluví", "hudled", "Kontrolky jako na panelu",
             "#", "Program", "gamelog", "Číst log hry (odhlášení, blueprinty)", "splash", "Úvodní animace" };
         // tykaji se jen Switch Panelu
         public static readonly string[] PanelOnly = { "gear", "qled", "cockpit" };

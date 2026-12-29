@@ -186,10 +186,10 @@ namespace Mektos
         public List<TimeBoard.Line> Timers = new List<TimeBoard.Line>();
         public bool Alt; public double Height, Climb; public string Sea = ""; public bool Danger; public int Leds; public bool Air, Blink;
         public List<string[]> Hurt = new List<string[]>(); // kde, tier, postih
-        public string Contract = "", Giver = "", Goal = "", Count = "", Ends = ""; public List<string[]> CLines = new List<string[]>(); public List<string[]> Deals = new List<string[]>(), HuntL = new List<string[]>(); public string HuntSum = ""; public string Ride = "", Style = ""; public List<string> Tips = new List<string>(); public string[] Death; public string DName = ""; public List<string[]> DLines = new List<string[]>();
+        public string Contract = "", Giver = "", Goal = "", Count = "", Ends = ""; public List<string[]> CLines = new List<string[]>(); public List<string[]> Deals = new List<string[]>(), HuntL = new List<string[]>(); public string HuntSum = ""; public string Ride = "", Style = ""; public List<string> Tips = new List<string>(); public List<string[]> Radio = new List<string[]>(); /* frekvence, kdo, tx/rx/bad */ public string[] Death; public string DName = ""; public List<string[]> DLines = new List<string[]>();
         public static HudData Sample()
         {
-            var d = new HudData { Jump = true, JDest = "MIC-L1 Shallow Frontier Station", JTime = "2:44", JDist = "12,5 Gm", JSpeed = "283 Mm/s", JDone = .35, Alt = true, Height = 1240, Climb = -34, Sea = "od moře 2 480 m", Leds = 1 | 2 | 16 | 4, Air = true, Blink = true, Contract = "Protection against Radcliff", Giver = "Citizens for Prosperity", Goal = "Defeat Hostile Ships", Count = "1 / 3", Ends = "zbývá 42:10", DName = "MIC-L1 Shallow Frontier Station" };
+            var d = new HudData { Radio = { new[] { "Velení", "vysíláš", "tx" }, new[] { "Letka", "Bravo, Žluťoučký", "rx" } }, Jump = true, JDest = "MIC-L1 Shallow Frontier Station", JTime = "2:44", JDist = "12,5 Gm", JSpeed = "283 Mm/s", JDone = .35, Alt = true, Height = 1240, Climb = -34, Sea = "od moře 2 480 m", Leds = 1 | 2 | 16 | 4, Air = true, Blink = true, Contract = "Protection against Radcliff", Giver = "Citizens for Prosperity", Goal = "Defeat Hostile Ships", Count = "1 / 3", Ends = "zbývá 42:10", DName = "MIC-L1 Shallow Frontier Station" };
             d.Timers.Add(new TimeBoard.Line { Name = "Tisk karty", Time = "12:34", Done = .6 }); d.Timers.Add(new TimeBoard.Line { Name = "Stileron", Time = "hotovo", Done = 1, Ready = true }); d.Hurt.Add(new[] { "Pravá ruka", "T3", "víc se třese mířidlo, slabší úder · kterékoli lůžko" }); d.Hurt.Add(new[] { "Strop zdraví", "−20 %", "nejvýš 80 z 100" });
             d.CLines.Add(new[] { "Odměna", "částku ukáže mobiGlas" }); d.CLines.Add(new[] { "Předměty", "4× MG Scrip" }); d.CLines.Add(new[] { "Reputace", "+200 Foxwell Enforcement" }); d.CLines.Add(new[] { "Nepřátel", "15 až 21" }); d.CLines.Add(new[] { "Blueprint", "možných 23, chybí ti 21: Frost-Star SL, Frost-Star, Fridan…" });
             d.Deals.Add(new[] { "Protection against Kimoto", "Eliminate Kimoto", "+75 Citizens For Prosperity" }); d.Deals.Add(new[] { "Master Rank - Large Cargo Haul", "Deliver 12/40 SCU of Organics", "★ Frost-Star" }); d.HuntL.Add(new[] { "Frost-Star", "Agricium 0,36 SCU, Hadanite 7×" }); d.HuntL.Add(new[] { "Omnisky III Cannon", "materiál máš" }); d.Death = new[] { "Jackson's Swap > Bloom > Pyro", "před 4 min, pěšky" };
@@ -248,6 +248,14 @@ namespace Mektos
             foreach (var t in d.Tips) { h = Tall(t, 12, false, w - 36, 7); if (g != null) { T(g, "•", 12, false, blue, 12, y, 12, 17, 0, true); T(g, t, 12, false, Theme.Text, 24, y, w - 36, h, 0, true); } y += h + 3; } return y + 4;
         }
         static int Goal(Graphics g, HudData d, int w) { int h = Tall(d.DName, 15, true, w - 24, w < 240 ? 3 : 1); if (g != null) T(g, d.DName, 15, true, blue, 12, 7, w - 24, h, 0, true); return Rows(g, d.DLines, w, 11 + h) + 4; }
+        // na vysku frekvence nad jmenem, na sirku vedle sebe; oranzova = vysilas, zelena = slysis
+        static int Talkers(Graphics g, HudData d, int w)
+        {
+            bool tall = w < 170; int y = 5; foreach (var x in d.Radio)
+            {
+                var c = x[2] == "tx" ? Theme.Warn : x[2] == "rx" ? Theme.Good : red; if (g != null) { using (var b = new SolidBrush(c)) g.FillEllipse(b, 12, y + (tall ? 4 : 8), 9, 9); T(g, x[0], 12, false, Theme.Dim, 26, y, tall ? w - 32 : 52, tall ? 17 : 25, 0, false); if (tall) T(g, x[1], 14, true, c, 12, y + 17, w - 20, 22, 0, false); else T(g, x[1], 14, true, c, 80, y, w - 90, 25, 0, false); } y += tall ? 41 : 26;
+            } return y + 4;
+        }
         static string Join(List<string[]> l) { string k = ""; foreach (var x in l) k += string.Join("/", x) + "|"; return k; }
         public static readonly HudItem[] All = {
             new HudItem { Id = "q", Opt = "qtime", Name = "Kvantový skok", W = 320, X = .5, Y = .09, H = (d, w) => w < 240 ? 138 : 88, Live = d => d.Jump, Key = d => d.JDest + d.JTime + d.JDist + d.JSpeed + (int)(d.JDone * 300), Paint = delegate(Graphics g, HudData d, int w, int h) {
@@ -269,7 +277,8 @@ namespace Mektos
             new HudItem { Id = "hunt", Opt = "hudhunt", Name = "Lov blueprintů", W = 300, X = .015, Y = .5, H = (d, w) => Listing(null, "", d.HuntL, w, true), Live = d => d.HuntL.Count > 0, Key = d => Join(d.HuntL), Paint = delegate(Graphics g, HudData d, int w, int h) { Listing(g, "Lovíš", d.HuntL, w, true); } },
             new HudItem { Id = "dead", Opt = "huddeath", Name = "Místo poslední smrti", W = 280, X = .015, Y = .9, H = (d, w) => Dead(null, d, w), Live = d => d.Death != null, Key = d => d.Death[0] + d.Death[1], Paint = delegate(Graphics g, HudData d, int w, int h) { Dead(g, d, w); } },
             new HudItem { Id = "ship", Opt = "hudship", Name = "Tipy k lodi (minuta po nasednutí)", W = 330, X = .985, Y = .95, H = (d, w) => Advice(null, d, w), Live = d => d.Tips.Count > 0, Key = d => d.Ride + string.Join("|", d.Tips.ToArray()), Paint = delegate(Graphics g, HudData d, int w, int h) { Advice(g, d, w); } },
-            new HudItem { Id = "dest", Opt = "huddest", Name = "Co je v cíli skoku", W = 360, X = .015, Y = .3, H = (d, w) => Goal(null, d, w), Live = d => d.DLines.Count > 0, Key = d => d.DName + Join(d.DLines), Paint = delegate(Graphics g, HudData d, int w, int h) { Goal(g, d, w); } } };
+            new HudItem { Id = "dest", Opt = "huddest", Name = "Co je v cíli skoku", W = 360, X = .015, Y = .3, H = (d, w) => Goal(null, d, w), Live = d => d.DLines.Count > 0, Key = d => d.DName + Join(d.DLines), Paint = delegate(Graphics g, HudData d, int w, int h) { Goal(g, d, w); } },
+            new HudItem { Id = "radio", Opt = "hudradio", Name = "Rádio: kdo mluví", W = 240, X = .985, Y = .35, H = (d, w) => Talkers(null, d, w), Live = d => d.Radio.Count > 0, Key = d => Join(d.Radio), Paint = delegate(Graphics g, HudData d, int w, int h) { Talkers(g, d, w); } } };
     }
     class HudPos
     {

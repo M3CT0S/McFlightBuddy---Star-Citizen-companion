@@ -3,3 +3,5 @@
 *.hlas binary
 *.cs -text
 verze.txt text eol=lf
+*.dll binary
+*.bin binary
